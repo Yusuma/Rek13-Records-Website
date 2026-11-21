@@ -16,8 +16,8 @@ const DISCORD_CLIENT_SECRET = "";  // Discord Developer Portal → ton applicati
    --------------------------------------------------------------------- */
 
 const ONGLET_MEMBRES = "Membres";
-const COLONNES_MEMBRES = ["Pseudo Discord", "Nom affiché", "Rôle", "Fiche artiste", "ID Discord (auto)", "Avatar (auto)", "Dernière connexion (auto)", "Ajouté le (auto)"];
-const C = { pseudo: 0, nom: 1, role: 2, artiste: 3, id: 4, avatar: 5, vu: 6, ajoute: 7 };
+const COLONNES_MEMBRES = ["Pseudo Discord", "Nom affiché", "Rôle", "Fiche artiste", "ID Discord (auto)", "Avatar (auto)", "Dernière connexion (auto)", "Ajouté le (auto)", "Photo perso (auto)"];
+const C = { pseudo: 0, nom: 1, role: 2, artiste: 3, id: 4, avatar: 5, vu: 6, ajoute: 7, photo: 8 };
 const ROLES = ["Patron", "Staff", "Artiste", "En attente"];
 const DUREE_SESSION_JOURS = 7;
 
@@ -36,11 +36,12 @@ function installer() {
   entete.setValues([COLONNES_MEMBRES]).setFontWeight("bold").setFontColor("#ffffff").setBackground("#800303");
   f.setFrozenRows(1);
   f.setColumnWidths(1, 4, 170);
-  f.setColumnWidths(5, 4, 190);
+  f.setColumnWidths(5, 5, 190);
   f.getRange(2, C.role + 1, 500, 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(ROLES, true).setAllowInvalid(false).build()
   );
-  f.getRange(2, C.id + 1, 500, 4).setFontColor("#888888");
+  f.getRange(2, C.id + 1, 500, 5).setFontColor("#888888");
+  dossierImages();
   // Clé secrète qui signe les sessions (générée une seule fois)
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty("CLE_SESSIONS")) props.setProperty("CLE_SESSIONS", Utilities.getUuid() + Utilities.getUuid());
@@ -61,7 +62,8 @@ function doPost(e) {
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     const actions = { connexion, moi, membres_liste, membre_ajouter, membre_modifier, membre_supprimer, changer_mon_nom,
-      public_titres, artistes_liste, titres_liste, titre_enregistrer, titre_supprimer, tableau };
+      public_titres, public_site, artistes_liste, titres_liste, titre_enregistrer, titre_supprimer, tableau,
+      image_envoyer, image_retirer };
     const fn = actions[req.action];
     if (!fn) return json({ ok: false, erreur: "Action inconnue" });
     return json(fn(req));
@@ -211,7 +213,8 @@ function lireMembres(f) {
       id: String(v[C.id] || "").replace(/^'/, "").trim(),
       avatar: String(v[C.avatar] || ""),
       vu: v[C.vu] instanceof Date ? v[C.vu].toISOString() : "",
-      ajoute: v[C.ajoute] instanceof Date ? v[C.ajoute].toISOString() : ""
+      ajoute: v[C.ajoute] instanceof Date ? v[C.ajoute].toISOString() : "",
+      photo: String(v[C.photo] || "")
     }))
     .filter((m) => m.pseudo || m.id)
     .map((m) => Object.assign(m, { cle: m.id ? "id:" + m.id : "pseudo:" + normPseudo(m.pseudo) }));
@@ -224,7 +227,7 @@ function trouverParCle(lignes, cle) {
 }
 
 function profilPublic(m) {
-  return { cle: m.cle, pseudo: m.pseudo.replace(/^@/, ""), nom: m.nom || m.pseudo, role: m.role, artiste: m.artiste, avatar: m.avatar, vu: m.vu, ajoute: m.ajoute, relie: !!m.id };
+  return { cle: m.cle, pseudo: m.pseudo.replace(/^@/, ""), nom: m.nom || m.pseudo, role: m.role, artiste: m.artiste, avatar: m.photo || m.avatar, photoPerso: !!m.photo, vu: m.vu, ajoute: m.ajoute, relie: !!m.id };
 }
 
 function normPseudo(p) {
@@ -274,7 +277,7 @@ function verifier(jeton) {
    6) COMPTA : ARTISTES, TITRES, RÉGLAGES
    ===================================================================== */
 const ONGLET_ARTISTES = "Artistes";
-const COLONNES_ARTISTES = ["ID fiche", "Nom", "% artiste", "Notes"];
+const COLONNES_ARTISTES = ["ID fiche", "Nom", "% artiste", "Notes", "Photo (auto)", "Bannière (auto)"];
 const ONGLET_TITRES = "Titres";
 const COLONNES_TITRES = ["ID (auto)", "Titre", "Artiste (ID fiche)", "Date de sortie", "Lien YouTube", "En ligne", "Achats", "Valeur d'un achat", "% artiste", "Valeur totale", "Part artiste", "Part label", "Ajouté le (auto)"];
 const T = { id: 0, titre: 1, artiste: 2, date: 3, youtube: 4, enLigne: 5, achats: 6, prix: 7, pct: 8, valeur: 9, partArt: 10, partLab: 11, ajoute: 12 };
@@ -296,7 +299,7 @@ function installerCompta(ss) {
      ["shonyg", "ShonyG", 0.7, ""], ["jahseh", "Jahseh", 0.7, ""], ["jayjay", "JayJay", 0.7, ""]].forEach((r) => a.appendRow(r));
   }
   a.getRange(2, 3, 300, 1).setNumberFormat("0%");
-  a.setColumnWidths(1, 4, 160);
+  a.setColumnWidths(1, 6, 160);
   // Réglages
   let g = ss.getSheetByName(ONGLET_REGLAGES);
   if (!g) {
@@ -362,8 +365,8 @@ function dateLue(v) {
 function lireArtistes() {
   const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
   if (!f || f.getLastRow() < 2) return [];
-  return f.getRange(2, 1, f.getLastRow() - 1, 4).getValues()
-    .map((v) => ({ id: String(v[0] || "").trim(), nom: String(v[1] || "").trim(), pct: pctLu(v[2]) || 0 }))
+  return f.getRange(2, 1, f.getLastRow() - 1, COLONNES_ARTISTES.length).getValues()
+    .map((v, i) => ({ ligne: i + 2, id: String(v[0] || "").trim(), nom: String(v[1] || "").trim(), pct: pctLu(v[2]) || 0, photo: String(v[4] || ""), banniere: String(v[5] || "") }))
     .filter((a) => a.id);
 }
 
@@ -410,7 +413,7 @@ function public_titres() {
 function artistes_liste(req) {
   const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
   const voitPct = m.role !== "Artiste";
-  return { ok: true, artistes: lireArtistes().map((a) => ({ id: a.id, nom: a.nom, pct: voitPct ? a.pct : undefined })), reglages: lireReglages() };
+  return { ok: true, artistes: lireArtistes().map((a) => ({ id: a.id, nom: a.nom, pct: voitPct ? a.pct : undefined, photo: a.photo, banniere: a.banniere })), reglages: lireReglages() };
 }
 
 function titres_liste(req) {
@@ -480,11 +483,105 @@ function tableau(req) {
       titres: titres.map((t) => ({ titre: t.titre, date: t.date, achats: t.achats, valeur: t.valeur, pct: t.pct, partArtiste: t.partArtiste, partLabel: t.partLabel, enLigne: t.enLigne })),
       reglages: lireReglages() };
   }
-  return { ok: true, vue: "label", titres: titres.map(sansLigne), artistes: lireArtistes(), reglages: lireReglages() };
+  return { ok: true, vue: "label", titres: titres.map(sansLigne), artistes: lireArtistes().map(sansLigne), reglages: lireReglages() };
 }
 
 function sansLigne(t) {
   const o = Object.assign({}, t);
   delete o.ligne;
   return o;
+}
+
+/* =====================================================================
+   7) IMAGES : photos de profil et visuels des artistes
+   Les images sont rangées dans un dossier « Rek13 Records — Images »
+   de ton Google Drive, visibles par lien (pour s'afficher sur le site).
+   ===================================================================== */
+const TAILLE_MAX_IMAGE = 3 * 1024 * 1024; // 3 Mo après compression
+
+function dossierImages() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty("DOSSIER_IMAGES");
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const d = DriveApp.createFolder("Rek13 Records — Images");
+  props.setProperty("DOSSIER_IMAGES", d.getId());
+  return d;
+}
+
+function urlImage(fichierId) { return "https://lh3.googleusercontent.com/d/" + fichierId; }
+
+function idDepuisUrl(url) {
+  const m = String(url || "").match(/googleusercontent\.com\/d\/([A-Za-z0-9_-]+)/);
+  return m ? m[1] : "";
+}
+
+function supprimerAncienne(url) {
+  const id = idDepuisUrl(url);
+  if (!id) return;
+  try {
+    const f = DriveApp.getFileById(id);
+    const dossier = dossierImages().getId();
+    const parents = f.getParents();
+    while (parents.hasNext()) { if (parents.next().getId() === dossier) { f.setTrashed(true); return; } }
+  } catch (e) {}
+}
+
+// Qui peut modifier quoi : son propre avatar ; les visuels d'un artiste = Patron, Staff, ou l'artiste lui-même
+function cibleImage(req, m) {
+  const cible = String(req.cible || "");
+  if (cible === "avatar") return { cible };
+  if (cible !== "photo" && cible !== "banniere") throw new Error("Type d'image inconnu.");
+  const a = lireArtistes().find((x) => x.id === String(req.artiste || ""));
+  if (!a) throw new Error("Artiste introuvable.");
+  if (m.role === "Artiste" && m.artiste !== a.id) throw new Error("Tu ne peux modifier que ta propre fiche.");
+  return { cible, artiste: a };
+}
+
+function ecrireImage(m, c, url) {
+  if (c.cible === "avatar") {
+    const f = feuille();
+    const actuel = trouverParCle(lireMembres(f), m.cle);
+    const ancienne = actuel.photo;
+    f.getRange(actuel.ligne, C.photo + 1).setValue(url);
+    return ancienne;
+  }
+  const a = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
+  const col = c.cible === "photo" ? 5 : 6;
+  const art = lireArtistes().find((x) => x.id === c.artiste.id);
+  const ancienne = c.cible === "photo" ? art.photo : art.banniere;
+  a.getRange(art.ligne, col).setValue(url);
+  return ancienne;
+}
+
+function image_envoyer(req) {
+  const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
+  const c = cibleImage(req, m);
+  const donnees = String(req.donnees || "").replace(/^data:image\/[a-z]+;base64,/, "");
+  if (!donnees) throw new Error("Aucune image reçue.");
+  const octets = Utilities.base64Decode(donnees);
+  if (octets.length > TAILLE_MAX_IMAGE) throw new Error("Image trop lourde (3 Mo maximum).");
+  const nom = (c.cible === "avatar" ? "avatar-" + (m.id || "membre") : c.cible + "-" + c.artiste.id) + "-" + Date.now() + ".jpg";
+  const fichier = dossierImages().createFile(Utilities.newBlob(octets, "image/jpeg", nom));
+  fichier.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const url = urlImage(fichier.getId());
+  const ancienne = avecVerrou(() => ecrireImage(m, c, url));
+  supprimerAncienne(ancienne);
+  return { ok: true, url };
+}
+
+function image_retirer(req) {
+  const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
+  const c = cibleImage(req, m);
+  const ancienne = avecVerrou(() => ecrireImage(m, c, ""));
+  supprimerAncienne(ancienne);
+  return { ok: true };
+}
+
+// Public : titres en ligne + visuels des artistes (aucun chiffre)
+function public_site() {
+  return {
+    ok: true,
+    titres: public_titres().titres,
+    artistes: lireArtistes().filter((a) => a.photo || a.banniere).map((a) => ({ id: a.id, photo: a.photo, banniere: a.banniere }))
+  };
 }
