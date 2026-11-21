@@ -1,0 +1,490 @@
+/* =====================================================================
+   REK13 RECORDS — SCRIPT DU BACK-OFFICE (Google Apps Script)
+   ---------------------------------------------------------------------
+   À coller dans : ton Google Sheets → Extensions → Apps Script.
+   Suis le guide de connexion étape par étape.
+
+   ⚠ Remplis les deux lignes ci-dessous UNIQUEMENT dans la copie collée
+     dans Google, jamais dans le fichier qui est sur GitHub.
+   ===================================================================== */
+
+const DISCORD_CLIENT_ID = "";      // Discord Developer Portal → ton application → OAuth2 → Client ID
+const DISCORD_CLIENT_SECRET = "";  // Discord Developer Portal → ton application → OAuth2 → Client Secret
+
+/* ---------------------------------------------------------------------
+   Rien à modifier en dessous de cette ligne.
+   --------------------------------------------------------------------- */
+
+const ONGLET_MEMBRES = "Membres";
+const COLONNES_MEMBRES = ["Pseudo Discord", "Nom affiché", "Rôle", "Fiche artiste", "ID Discord (auto)", "Avatar (auto)", "Dernière connexion (auto)", "Ajouté le (auto)"];
+const C = { pseudo: 0, nom: 1, role: 2, artiste: 3, id: 4, avatar: 5, vu: 6, ajoute: 7 };
+const ROLES = ["Patron", "Staff", "Artiste", "En attente"];
+const DUREE_SESSION_JOURS = 7;
+
+/* =====================================================================
+   1) INSTALLATION — à lancer UNE FOIS depuis l'éditeur (bouton Exécuter)
+   ===================================================================== */
+function installer() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let f = ss.getSheetByName(ONGLET_MEMBRES);
+  if (!f) {
+    f = ss.getSheets().length === 1 && ss.getSheets()[0].getLastRow() === 0 ? ss.getSheets()[0] : ss.insertSheet();
+    f.setName(ONGLET_MEMBRES);
+  }
+  if (f.getLastRow() === 0) f.appendRow(COLONNES_MEMBRES);
+  const entete = f.getRange(1, 1, 1, COLONNES_MEMBRES.length);
+  entete.setValues([COLONNES_MEMBRES]).setFontWeight("bold").setFontColor("#ffffff").setBackground("#800303");
+  f.setFrozenRows(1);
+  f.setColumnWidths(1, 4, 170);
+  f.setColumnWidths(5, 4, 190);
+  f.getRange(2, C.role + 1, 500, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(ROLES, true).setAllowInvalid(false).build()
+  );
+  f.getRange(2, C.id + 1, 500, 4).setFontColor("#888888");
+  // Clé secrète qui signe les sessions (générée une seule fois)
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty("CLE_SESSIONS")) props.setProperty("CLE_SESSIONS", Utilities.getUuid() + Utilities.getUuid());
+  installerCompta(ss);
+  const ok = DISCORD_CLIENT_ID && DISCORD_CLIENT_SECRET;
+  Logger.log("✅ Onglets « Membres », « Artistes », « Titres » et « Réglages » prêts.");
+  Logger.log(ok ? "✅ Identifiants Discord présents." : "⚠ Il manque DISCORD_CLIENT_ID ou DISCORD_CLIENT_SECRET en haut du script.");
+}
+
+/* =====================================================================
+   2) POINT D'ENTRÉE DU SITE
+   ===================================================================== */
+function doGet() {
+  return json({ ok: true, message: "API Rek13 Records en ligne" });
+}
+
+function doPost(e) {
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    const actions = { connexion, moi, membres_liste, membre_ajouter, membre_modifier, membre_supprimer, changer_mon_nom,
+      public_titres, artistes_liste, titres_liste, titre_enregistrer, titre_supprimer, tableau };
+    const fn = actions[req.action];
+    if (!fn) return json({ ok: false, erreur: "Action inconnue" });
+    return json(fn(req));
+  } catch (err) {
+    return json({ ok: false, erreur: err && err.message ? err.message : String(err) });
+  }
+}
+
+function json(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* =====================================================================
+   3) CONNEXION DISCORD
+   ===================================================================== */
+function connexion(req) {
+  if (!DISCORD_CLIENT_ID || !DISCORD_CLIENT_SECRET) throw new Error("Identifiants Discord manquants dans le script.");
+  if (!req.code || !req.redirect_uri) throw new Error("Requête de connexion incomplète.");
+  // a) Échanger le code Discord contre un accès temporaire
+  const jeton = UrlFetchApp.fetch("https://discord.com/api/oauth2/token", {
+    method: "post",
+    muteHttpExceptions: true,
+    payload: {
+      client_id: DISCORD_CLIENT_ID,
+      client_secret: DISCORD_CLIENT_SECRET,
+      grant_type: "authorization_code",
+      code: String(req.code),
+      redirect_uri: String(req.redirect_uri)
+    }
+  });
+  if (jeton.getResponseCode() !== 200) throw new Error("Discord a refusé la connexion. Réessaie depuis la page Espace membres.");
+  const acces = JSON.parse(jeton.getContentText()).access_token;
+  // b) Demander à Discord qui est connecté
+  const rep = UrlFetchApp.fetch("https://discord.com/api/users/@me", { headers: { Authorization: "Bearer " + acces }, muteHttpExceptions: true });
+  if (rep.getResponseCode() !== 200) throw new Error("Impossible de lire ton profil Discord.");
+  const u = JSON.parse(rep.getContentText());
+  const avatar = u.avatar ? "https://cdn.discordapp.com/avatars/" + u.id + "/" + u.avatar + ".png?size=128" : "";
+  // c) Retrouver (ou créer « En attente ») la ligne du membre
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const f = feuille();
+    const lignes = lireMembres(f);
+    let m = lignes.find((l) => l.id && l.id === String(u.id)) || lignes.find((l) => !l.id && normPseudo(l.pseudo) === normPseudo(u.username));
+    const maintenant = new Date();
+    if (!m) {
+      f.appendRow([u.username, u.global_name || u.username, "En attente", "", "'" + u.id, avatar, maintenant, maintenant]);
+      m = lireMembres(f).find((l) => l.id === String(u.id));
+    } else {
+      const r = m.ligne;
+      f.getRange(r, C.id + 1).setValue("'" + u.id);
+      f.getRange(r, C.pseudo + 1).setValue(u.username);
+      if (!m.nom) f.getRange(r, C.nom + 1).setValue(u.global_name || u.username);
+      f.getRange(r, C.avatar + 1).setValue(avatar);
+      f.getRange(r, C.vu + 1).setValue(maintenant);
+      if (!m.ajoute) f.getRange(r, C.ajoute + 1).setValue(maintenant);
+      m = lireMembres(f).find((l) => l.id === String(u.id));
+    }
+    return { ok: true, jeton: signer({ id: String(u.id), exp: Date.now() + DUREE_SESSION_JOURS * 864e5 }), profil: profilPublic(m) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* =====================================================================
+   4) ACTIONS DU BACK-OFFICE
+   ===================================================================== */
+function moi(req) {
+  const m = membreConnecte(req, null);
+  return { ok: true, profil: profilPublic(m) };
+}
+
+function membres_liste(req) {
+  membreConnecte(req, ["Patron"]);
+  return { ok: true, membres: lireMembres(feuille()).map(profilPublic) };
+}
+
+function membre_ajouter(req) {
+  membreConnecte(req, ["Patron"]);
+  const pseudo = normPseudo(req.pseudo);
+  if (!pseudo) throw new Error("Indique le pseudo Discord.");
+  if (ROLES.indexOf(req.role) < 0) throw new Error("Rôle invalide.");
+  return avecVerrou(() => {
+    const f = feuille();
+    if (lireMembres(f).some((l) => normPseudo(l.pseudo) === pseudo)) throw new Error("Ce pseudo est déjà dans la liste.");
+    f.appendRow([pseudo, String(req.nom || pseudo).slice(0, 60), req.role, String(req.artiste || ""), "", "", "", new Date()]);
+    return { ok: true };
+  });
+}
+
+function membre_modifier(req) {
+  const moiM = membreConnecte(req, ["Patron"]);
+  if (ROLES.indexOf(req.role) < 0) throw new Error("Rôle invalide.");
+  return avecVerrou(() => {
+    const f = feuille();
+    const m = trouverParCle(lireMembres(f), req.cle);
+    if (m.cle === moiM.cle && req.role !== "Patron") throw new Error("Tu ne peux pas retirer ton propre rôle de patron.");
+    f.getRange(m.ligne, C.role + 1).setValue(req.role);
+    f.getRange(m.ligne, C.artiste + 1).setValue(String(req.artiste || ""));
+    if (req.nom && String(req.nom).trim()) f.getRange(m.ligne, C.nom + 1).setValue(String(req.nom).trim().slice(0, 60));
+    return { ok: true };
+  });
+}
+
+function membre_supprimer(req) {
+  const moiM = membreConnecte(req, ["Patron"]);
+  return avecVerrou(() => {
+    const f = feuille();
+    const m = trouverParCle(lireMembres(f), req.cle);
+    if (m.cle === moiM.cle) throw new Error("Tu ne peux pas te supprimer toi-même.");
+    f.deleteRow(m.ligne);
+    return { ok: true };
+  });
+}
+
+function changer_mon_nom(req) {
+  const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
+  const nom = String(req.nom || "").trim();
+  if (nom.length < 2) throw new Error("Nom trop court.");
+  return avecVerrou(() => {
+    const f = feuille();
+    const actuel = trouverParCle(lireMembres(f), m.cle);
+    f.getRange(actuel.ligne, C.nom + 1).setValue(nom.slice(0, 60));
+    return { ok: true };
+  });
+}
+
+/* =====================================================================
+   5) OUTILS
+   ===================================================================== */
+function feuille() {
+  const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_MEMBRES);
+  if (!f) throw new Error("Onglet « Membres » introuvable : lance la fonction installer().");
+  return f;
+}
+
+function lireMembres(f) {
+  const n = f.getLastRow() - 1;
+  if (n < 1) return [];
+  return f.getRange(2, 1, n, COLONNES_MEMBRES.length).getValues()
+    .map((v, i) => ({
+      ligne: i + 2,
+      pseudo: String(v[C.pseudo] || "").trim(),
+      nom: String(v[C.nom] || "").trim(),
+      role: ROLES.indexOf(String(v[C.role]).trim()) >= 0 ? String(v[C.role]).trim() : "En attente",
+      artiste: String(v[C.artiste] || "").trim(),
+      id: String(v[C.id] || "").replace(/^'/, "").trim(),
+      avatar: String(v[C.avatar] || ""),
+      vu: v[C.vu] instanceof Date ? v[C.vu].toISOString() : "",
+      ajoute: v[C.ajoute] instanceof Date ? v[C.ajoute].toISOString() : ""
+    }))
+    .filter((m) => m.pseudo || m.id)
+    .map((m) => Object.assign(m, { cle: m.id ? "id:" + m.id : "pseudo:" + normPseudo(m.pseudo) }));
+}
+
+function trouverParCle(lignes, cle) {
+  const m = lignes.find((l) => l.cle === cle);
+  if (!m) throw new Error("Membre introuvable (la liste a peut-être changé : recharge la page).");
+  return m;
+}
+
+function profilPublic(m) {
+  return { cle: m.cle, pseudo: m.pseudo.replace(/^@/, ""), nom: m.nom || m.pseudo, role: m.role, artiste: m.artiste, avatar: m.avatar, vu: m.vu, ajoute: m.ajoute, relie: !!m.id };
+}
+
+function normPseudo(p) {
+  return String(p || "").trim().replace(/^@/, "").toLowerCase();
+}
+
+function avecVerrou(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+// Vérifie la session et le rôle. roles = null : tout membre, même « En attente ».
+function membreConnecte(req, roles) {
+  const s = verifier(req.jeton);
+  if (!s) throw new Error("SESSION_EXPIREE");
+  const m = lireMembres(feuille()).find((l) => l.id === s.id);
+  if (!m) throw new Error("SESSION_EXPIREE");
+  if (roles && roles.indexOf(m.role) < 0) throw new Error("Accès refusé pour ton rôle.");
+  return m;
+}
+
+/* Sessions signées : impossibles à fabriquer sans la clé secrète du script */
+function cle() {
+  const k = PropertiesService.getScriptProperties().getProperty("CLE_SESSIONS");
+  if (!k) throw new Error("Installation incomplète : lance la fonction installer().");
+  return k;
+}
+function b64(octets) { return Utilities.base64EncodeWebSafe(octets).replace(/=+$/, ""); }
+function signature(texte) { return b64(Utilities.computeHmacSha256Signature(texte, cle())); }
+function signer(donnees) {
+  const corps = b64(Utilities.newBlob(JSON.stringify(donnees)).getBytes());
+  return corps + "." + signature(corps);
+}
+function verifier(jeton) {
+  if (!jeton || typeof jeton !== "string" || jeton.indexOf(".") < 0) return null;
+  const [corps, sig] = jeton.split(".");
+  if (signature(corps) !== sig) return null;
+  try {
+    const rembourre = corps + "===".slice((corps.length + 3) % 4);
+    const d = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(rembourre)).getDataAsString());
+    return d.exp > Date.now() ? d : null;
+  } catch (e) { return null; }
+}
+
+/* =====================================================================
+   6) COMPTA : ARTISTES, TITRES, RÉGLAGES
+   ===================================================================== */
+const ONGLET_ARTISTES = "Artistes";
+const COLONNES_ARTISTES = ["ID fiche", "Nom", "% artiste", "Notes"];
+const ONGLET_TITRES = "Titres";
+const COLONNES_TITRES = ["ID (auto)", "Titre", "Artiste (ID fiche)", "Date de sortie", "Lien YouTube", "En ligne", "Achats", "Valeur d'un achat", "% artiste", "Valeur totale", "Part artiste", "Part label", "Ajouté le (auto)"];
+const T = { id: 0, titre: 1, artiste: 2, date: 3, youtube: 4, enLigne: 5, achats: 6, prix: 7, pct: 8, valeur: 9, partArt: 10, partLab: 11, ajoute: 12 };
+const ONGLET_REGLAGES = "Réglages";
+
+function installerCompta(ss) {
+  const entete = (f, cols) => {
+    if (f.getLastRow() === 0) f.appendRow(cols);
+    f.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold").setFontColor("#ffffff").setBackground("#800303");
+    f.setFrozenRows(1);
+  };
+  // Artistes : un contrat par ligne (pré-rempli avec ceux du tableur de départ)
+  let a = ss.getSheetByName(ONGLET_ARTISTES);
+  const nouveauA = !a;
+  if (!a) a = ss.insertSheet(ONGLET_ARTISTES);
+  entete(a, COLONNES_ARTISTES);
+  if (nouveauA && a.getLastRow() === 1) {
+    [["jaze", "Jaze", 0, ""], ["timmy-turner", "Timmy Turner", 0, ""], ["murphy-le3z", "Murphy ft Le3z", 0, "Projet du label"],
+     ["shonyg", "ShonyG", 0.7, ""], ["jahseh", "Jahseh", 0.7, ""], ["jayjay", "JayJay", 0.7, ""]].forEach((r) => a.appendRow(r));
+  }
+  a.getRange(2, 3, 300, 1).setNumberFormat("0%");
+  a.setColumnWidths(1, 4, 160);
+  // Réglages
+  let g = ss.getSheetByName(ONGLET_REGLAGES);
+  if (!g) {
+    g = ss.insertSheet(ONGLET_REGLAGES);
+    g.appendRow(["Réglage", "Valeur"]);
+    g.appendRow(["Valeur d'un achat", 3000]);
+    g.appendRow(["Symbole monétaire", ""]);
+  }
+  entete(g, ["Réglage", "Valeur"]);
+  g.setColumnWidths(1, 2, 180);
+  // Titres (pré-remplis avec les 4 titres du tableur de départ, artiste à choisir)
+  let t = ss.getSheetByName(ONGLET_TITRES);
+  const nouveauT = !t;
+  if (!t) t = ss.insertSheet(ONGLET_TITRES);
+  entete(t, COLONNES_TITRES);
+  if (nouveauT && t.getLastRow() === 1) {
+    [["Kiss", 6], ["Drippin in Cheques", 10], ["A l'idée", 18], ["Bootl33g", 17]].forEach(([titre, achats]) =>
+      ajouterLigneTitre(t, { titre, artiste: "", date: "", youtube: "", enLigne: false, achats, prix: 3000, pct: "" }));
+  }
+  t.getRange(2, T.enLigne + 1, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(["Oui", "Non"], true).build());
+  t.getRange(2, T.artiste + 1, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInRange(a.getRange("A2:A300"), true).setAllowInvalid(true).build());
+  t.getRange(2, T.pct + 1, 1000, 1).setNumberFormat("0%");
+  t.getRange(2, T.valeur + 1, 1000, 3).setNumberFormat("#,##0").setFontColor("#555555");
+  t.setColumnWidths(1, 13, 130);
+}
+
+function ajouterLigneTitre(f, d) {
+  f.appendRow([Utilities.getUuid().slice(0, 8), d.titre, d.artiste, d.date ? "'" + d.date : "", d.youtube, d.enLigne ? "Oui" : "Non", d.achats, d.prix, d.pct, "", "", "", new Date()]);
+  const r = f.getLastRow();
+  // Formules visibles dans le Sheets (le site refait le calcul de son côté)
+  f.getRange(r, T.valeur + 1, 1, 3).setFormulas([[
+    `=IF(G${r}="","",G${r}*H${r})`,
+    `=IF(OR(J${r}="",C${r}=""),"",J${r}*IF(I${r}="",IFERROR(VLOOKUP(C${r},Artistes!A:C,3,FALSE),0),I${r}))`,
+    `=IF(OR(J${r}="",K${r}=""),"",J${r}-K${r})`
+  ]]);
+}
+
+function lireReglages() {
+  const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_REGLAGES);
+  const o = { prix: 3000, devise: "" };
+  if (!f || f.getLastRow() < 2) return o;
+  f.getRange(2, 1, f.getLastRow() - 1, 2).getValues().forEach(([k, v]) => {
+    const cle = String(k).toLowerCase();
+    if (cle.indexOf("valeur") === 0 && Number(v) >= 0 && v !== "") o.prix = Number(v);
+    if (cle.indexOf("symbole") === 0) o.devise = String(v || "").trim().slice(0, 4);
+  });
+  return o;
+}
+
+function pctLu(v) {
+  if (v === "" || v === null || v === undefined) return null;
+  const n = Number(String(v).replace("%", "").replace(",", "."));
+  if (isNaN(n)) return null;
+  return n > 1 ? n / 100 : n;
+}
+
+function dateLue(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), "yyyy-MM-dd");
+  const s = String(v || "").replace(/^'/, "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+}
+
+function lireArtistes() {
+  const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
+  if (!f || f.getLastRow() < 2) return [];
+  return f.getRange(2, 1, f.getLastRow() - 1, 4).getValues()
+    .map((v) => ({ id: String(v[0] || "").trim(), nom: String(v[1] || "").trim(), pct: pctLu(v[2]) || 0 }))
+    .filter((a) => a.id);
+}
+
+function feuilleTitres() {
+  const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_TITRES);
+  if (!f) throw new Error("Onglet « Titres » introuvable : relance la fonction installer().");
+  return f;
+}
+
+function lireTitres(f) {
+  const n = f.getLastRow() - 1;
+  if (n < 1) return [];
+  const artistes = lireArtistes();
+  const reg = lireReglages();
+  return f.getRange(2, 1, n, COLONNES_TITRES.length).getValues().map((v, i) => {
+    const art = artistes.find((a) => a.id === String(v[T.artiste] || "").trim()) || null;
+    const achats = Number(v[T.achats]) || 0;
+    const prix = v[T.prix] === "" ? reg.prix : Number(v[T.prix]) || 0;
+    const pctLigne = pctLu(v[T.pct]);
+    const pct = art ? (pctLigne === null ? art.pct : pctLigne) : null;
+    const valeur = achats * prix;
+    return {
+      ligne: i + 2,
+      id: String(v[T.id] || "").trim(),
+      titre: String(v[T.titre] || "").trim(),
+      artiste: art ? art.id : String(v[T.artiste] || "").trim(),
+      artisteNom: art ? art.nom : "",
+      date: dateLue(v[T.date]),
+      youtube: String(v[T.youtube] || "").trim(),
+      enLigne: String(v[T.enLigne]).trim().toLowerCase() === "oui",
+      achats, prix, pct, valeur,
+      partArtiste: art ? valeur * pct : null,
+      partLabel: art ? valeur - valeur * pct : null
+    };
+  }).filter((t) => t.titre);
+}
+
+// Public : uniquement ce que le site affiche (aucun chiffre)
+function public_titres() {
+  const titres = lireTitres(feuilleTitres()).filter((t) => t.enLigne && t.youtube && t.artiste);
+  return { ok: true, titres: titres.map((t) => ({ id: t.id, titre: t.titre, artiste: t.artiste, date: t.date, youtube: t.youtube })) };
+}
+
+function artistes_liste(req) {
+  const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
+  const voitPct = m.role !== "Artiste";
+  return { ok: true, artistes: lireArtistes().map((a) => ({ id: a.id, nom: a.nom, pct: voitPct ? a.pct : undefined })), reglages: lireReglages() };
+}
+
+function titres_liste(req) {
+  membreConnecte(req, ["Patron", "Staff"]);
+  return { ok: true, titres: lireTitres(feuilleTitres()).map(sansLigne), reglages: lireReglages() };
+}
+
+function titre_enregistrer(req) {
+  const m = membreConnecte(req, ["Patron", "Staff"]);
+  const d = req.titre || {};
+  const titre = String(d.titre || "").trim().slice(0, 120);
+  if (!titre) throw new Error("Le titre est obligatoire.");
+  const artistes = lireArtistes();
+  const artiste = String(d.artiste || "").trim();
+  if (artiste && !artistes.some((a) => a.id === artiste)) throw new Error("Artiste inconnu : vérifie l'onglet Artistes.");
+  const date = d.date && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : "";
+  const youtube = String(d.youtube || "").trim().slice(0, 300);
+  if (youtube && !/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(youtube)) throw new Error("Le lien doit être un lien YouTube.");
+  const patron = m.role === "Patron";
+  const nombre = (v, nom) => { const n = Number(v); if (v === "" || v === null || v === undefined) return ""; if (isNaN(n) || n < 0) throw new Error(nom + " invalide."); return n; };
+  return avecVerrou(() => {
+    const f = feuilleTitres();
+    const reg = lireReglages();
+    const pctArtiste = (id) => { const a = artistes.find((x) => x.id === id); return a ? a.pct : ""; };
+    if (!d.id) {
+      ajouterLigneTitre(f, {
+        titre, artiste, date, youtube, enLigne: !!d.enLigne,
+        achats: patron ? nombre(d.achats, "Nombre d'achats") || 0 : 0,
+        prix: patron && d.prix !== "" && d.prix !== undefined ? nombre(d.prix, "Valeur d'un achat") : reg.prix,
+        pct: artiste ? (patron && d.pct !== "" && d.pct !== undefined ? Math.min(1, nombre(d.pct, "Pourcentage")) : pctArtiste(artiste)) : ""
+      });
+      return { ok: true };
+    }
+    const t = lireTitres(f).find((x) => x.id === String(d.id));
+    if (!t) throw new Error("Titre introuvable (la liste a peut-être changé : recharge la page).");
+    const r = t.ligne;
+    f.getRange(r, T.titre + 1, 1, 5).setValues([[titre, artiste, date ? "'" + date : "", youtube, d.enLigne ? "Oui" : "Non"]]);
+    if (patron) {
+      f.getRange(r, T.achats + 1, 1, 3).setValues([[nombre(d.achats, "Nombre d'achats") || 0, (d.prix === "" || d.prix == null) ? reg.prix : nombre(d.prix, "Valeur d'un achat"), artiste ? ((d.pct === "" || d.pct == null) ? pctArtiste(artiste) : Math.min(1, nombre(d.pct, "Pourcentage"))) : ""]]);
+    } else if (artiste !== t.artiste) {
+      f.getRange(r, T.pct + 1).setValue(artiste ? pctArtiste(artiste) : "");
+    }
+    return { ok: true };
+  });
+}
+
+function titre_supprimer(req) {
+  membreConnecte(req, ["Patron"]);
+  return avecVerrou(() => {
+    const f = feuilleTitres();
+    const t = lireTitres(f).find((x) => x.id === String(req.id));
+    if (!t) throw new Error("Titre introuvable.");
+    f.deleteRow(t.ligne);
+    return { ok: true };
+  });
+}
+
+// Tableau de bord : tout pour Patron et Staff, seulement ses titres pour un artiste
+function tableau(req) {
+  const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
+  let titres = lireTitres(feuilleTitres());
+  if (m.role === "Artiste") {
+    if (!m.artiste) return { ok: true, vue: "artiste", relie: false, titres: [], reglages: lireReglages() };
+    titres = titres.filter((t) => t.artiste === m.artiste);
+    const a = lireArtistes().find((x) => x.id === m.artiste);
+    return { ok: true, vue: "artiste", relie: true, artiste: a ? { id: a.id, nom: a.nom, pct: a.pct } : { id: m.artiste, nom: m.artiste, pct: 0 },
+      titres: titres.map((t) => ({ titre: t.titre, date: t.date, achats: t.achats, valeur: t.valeur, pct: t.pct, partArtiste: t.partArtiste, partLabel: t.partLabel, enLigne: t.enLigne })),
+      reglages: lireReglages() };
+  }
+  return { ok: true, vue: "label", titres: titres.map(sansLigne), artistes: lireArtistes(), reglages: lireReglages() };
+}
+
+function sansLigne(t) {
+  const o = Object.assign({}, t);
+  delete o.ligne;
+  return o;
+}
