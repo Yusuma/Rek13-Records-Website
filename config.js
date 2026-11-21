@@ -8,6 +8,6 @@
    ⚠ Ne mets JAMAIS ici le « Client Secret » Discord.
    ===================================================================== */
 const REK13_CONNEXION = {
-  script: "",
-  discord: ""
+  script: "https://script.google.com/macros/s/AKfycbzqugsBbXns_OA04PI5DMWwunlqdtnd8K6bBn3hbgJjXPQAikVjK489xR37IH1_Vt0xbw/exec",
+  discord: "1573810836311638188"
 };
