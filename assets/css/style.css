@@ -311,3 +311,24 @@ span.avatar.vide-av,span.vide-av{display:inline-grid!important;place-items:cente
   .stack tfoot td:first-child{padding-inline-start:0!important}
   .stack td .btn-lien{padding:0}
 }
+
+/* ---------- Visuels : bannière d'artiste, photos ---------- */
+.artiste-tete.avec-banniere{background:linear-gradient(180deg,rgba(22,2,3,.35),rgba(22,2,3,.88)),var(--banniere) center/cover no-repeat,var(--rouge)}
+.photo-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.visuels{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:18px}
+.visuel{background:var(--nuit-2);border:1px solid var(--ligne);border-radius:var(--arrondi);overflow:hidden;display:flex;flex-direction:column}
+.v-banniere{height:110px;background:var(--motif) 0 0/160px 160px,var(--rouge);background-size:cover;background-position:center;display:grid;place-items:center}
+.v-banniere span{font-size:13px;background:rgba(22,2,3,.7);padding:4px 10px;border-radius:20px;color:var(--gris)}
+.v-corps{display:flex;gap:14px;align-items:flex-end;padding:0 16px;margin-top:-40px}
+.v-photo{width:88px;aspect-ratio:4/5;border-radius:var(--arrondi-petit);overflow:hidden;border:3px solid var(--nuit-2);background:var(--rouge);flex:none;display:grid;place-items:center}
+.v-photo img{width:100%;height:100%;object-fit:cover}
+.v-photo span{font-family:var(--titre);font-size:34px}
+.v-infos{display:grid;gap:2px;padding-bottom:4px}
+.v-infos b{font-family:var(--street);font-weight:400;font-size:24px;text-transform:uppercase;line-height:1.1}
+.v-infos span{color:var(--gris);font-size:13px}
+.v-infos .btn-lien{justify-self:start;padding:0;min-height:30px;font-size:13px}
+.v-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;padding:16px;margin-top:auto}
+.v-actions .btn{min-height:42px;padding:0 10px;font-size:14px}
+.v-actions .btn-lien{font-size:13px;min-height:28px;justify-self:center}
+.v-photo-sup{grid-column:1}.v-ban-sup{grid-column:2}
+.v-photo-btn{grid-column:1;grid-row:1}.v-ban-btn{grid-column:2;grid-row:1}.v-photo-sup{grid-row:2}.v-ban-sup{grid-row:2}

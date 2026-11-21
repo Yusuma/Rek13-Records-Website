@@ -83,7 +83,7 @@
     { id: "accueil", nom: "Accueil", roles: ["Artiste", "Staff", "Patron"] },
     { id: "tableau", nom: "Tableau de bord", roles: ["Artiste", "Staff", "Patron"] },
     { id: "titres", nom: "Titres & sons", roles: ["Staff", "Patron"] },
-    { id: "artistes", nom: "Artistes & contrats", roles: ["Staff", "Patron"], bientot: true },
+    { id: "artistes", nom: "Artistes", roles: ["Artiste", "Staff", "Patron"] },
     { id: "actus", nom: "Actus", roles: ["Staff", "Patron"], bientot: true },
     { id: "label", nom: "Label & contact", roles: ["Patron"], bientot: true },
     { id: "membres", nom: "Membres", roles: ["Patron"] },
@@ -174,7 +174,7 @@
     const m = mods.find((x) => x.id === id);
     const zone = $("#zone");
     if (m.bientot) { zone.innerHTML = `<h1 class="admin-titre">${esc(m.nom)}</h1><div class="vide">Ce module arrive à la prochaine étape.</div>`; return; }
-    ({ accueil: vueAccueil, membres: vueMembres, compte: vueCompte, titres: vueTitres, tableau: vueTableau })[id](zone);
+    ({ accueil: vueAccueil, membres: vueMembres, compte: vueCompte, titres: vueTitres, tableau: vueTableau, artistes: vueArtistes })[id](zone);
   }
 
   function vueAccueil(zone) {
@@ -250,12 +250,19 @@
     const p = S.profil;
     zone.innerHTML = `<h1 class="admin-titre">Mon compte</h1>
       <div class="panneau"><div class="moi grand">${avatar(p, 72)}<div><b>${esc(p.nom)}</b><span>@${esc(p.pseudo)}</span><span class="role-tag ${classeRole(p.role)}">${esc(p.role)}</span></div></div>
+      <div class="photo-actions"><button type="button" class="btn contour" id="avChanger">Changer ma photo de profil</button>${p.photoPerso ? '<button type="button" class="btn-lien" id="avDiscord">Revenir à mon avatar Discord</button>' : ""}</div>
       <form id="fNom" class="form-ligne"><label>Nom affiché<input id="nom" value="${esc(p.nom)}" maxlength="60" required></label><button class="btn">Enregistrer</button></form>
       <p class="note-petite" style="text-align:left;margin:0">Tu te connectes avec Discord : pas de mot de passe ici. Ta session dure 7 jours. Ton rôle ne peut être changé que par un patron.</p></div>`;
     $("#fNom").onsubmit = async (e) => {
       e.preventDefault();
       try { await api("changer_mon_nom", { nom: $("#nom").value }); S.profil = (await api("moi")).profil; toast("Nom mis à jour"); coquille(); location.hash = "compte"; }
       catch (err) { toast(err.message); }
+    };
+    const rafraichir = async (msg) => { S.profil = (await api("moi")).profil; toast(msg); coquille(); location.hash = "compte"; };
+    $("#avChanger").onclick = (ev) => envoyerImage(ev.currentTarget, { cible: "avatar" }, { carre: 256 }, () => rafraichir("Photo de profil mise à jour"));
+    if ($("#avDiscord")) $("#avDiscord").onclick = async (ev) => {
+      ev.currentTarget.disabled = true;
+      try { await api("image_retirer", { cible: "avatar" }); await rafraichir("Avatar Discord rétabli"); } catch (err) { toast(err.message); ev.currentTarget.disabled = false; }
     };
   }
 
@@ -396,6 +403,94 @@
       try { await api("titre_enregistrer", { titre: donnees }); toast(neuf ? "Titre ajouté" : "Titre mis à jour"); vueTitres($("#zone")); }
       catch (err) { toast(err.message); $("#tEnr").disabled = false; }
     };
+  }
+
+  /* =====================================================================
+     IMAGES : choix, redimensionnement dans le navigateur, envoi au script
+     ===================================================================== */
+  // Ouvre le sélecteur de fichier, réduit l'image (JPEG) puis l'envoie.
+  // format : { carre: 256 } recadre en carré ; { max: 1200 } garde les proportions.
+  function envoyerImage(bouton, cible, format, ensuite) {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/png,image/jpeg,image/webp,image/gif";
+    input.onchange = async () => {
+      const f = input.files && input.files[0];
+      if (!f) return;
+      if (!/^image\//.test(f.type)) return toast("Ce fichier n'est pas une image.");
+      if (f.size > 25 * 1024 * 1024) return toast("Image trop lourde (25 Mo maximum).");
+      const texte = bouton.textContent;
+      bouton.disabled = true; bouton.textContent = "Envoi en cours…";
+      try {
+        const donnees = await reduireImage(f, format);
+        await api("image_envoyer", Object.assign({ donnees }, cible));
+        ensuite();
+      } catch (e) { toast(e.message || "Envoi impossible."); bouton.disabled = false; bouton.textContent = texte; }
+    };
+    input.click();
+  }
+  function reduireImage(fichier, format) {
+    return new Promise((ok, ko) => {
+      const url = URL.createObjectURL(fichier);
+      const img = new Image();
+      img.onload = () => {
+        let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight, w, h;
+        if (format.carre) {
+          const c = Math.min(sw, sh); sx = (sw - c) / 2; sy = (sh - c) / 2; sw = sh = c;
+          w = h = Math.min(format.carre, c);
+        } else {
+          const r = Math.min(1, format.max / Math.max(sw, sh)); w = Math.round(sw * r); h = Math.round(sh * r);
+        }
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        const cx = cv.getContext("2d"); cx.fillStyle = "#160203"; cx.fillRect(0, 0, w, h);
+        cx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        ok(cv.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("Image illisible.")); };
+      img.src = url;
+    });
+  }
+
+  /* =====================================================================
+     ARTISTES : photo (tuile + page) et bannière (haut de la page artiste)
+     ===================================================================== */
+  async function vueArtistes(zone) {
+    chargement(zone, "Artistes");
+    let liste;
+    try { liste = (await api("artistes_liste")).artistes; } catch (e) { return echec(zone, "Artistes", e); }
+    const p = S.profil;
+    if (p.role === "Artiste") liste = liste.filter((a) => a.id === p.artiste);
+    const nomSite = (id) => { const a = ARTISTES.find((x) => x.id === id); return a ? a.nom : ""; };
+    zone.innerHTML = `<h1 class="admin-titre">${p.role === "Artiste" ? "Ma fiche" : "Artistes"}</h1>
+      <p class="sous-titre">La <b>photo</b> s'affiche sur la tuile de l'artiste et en haut de sa page ; la <b>bannière</b> sert de fond au haut de sa page. Les images sont rangées dans ton Google Drive.</p>
+      ${!liste.length ? `<div class="vide">${p.role === "Artiste" ? "Ton compte n'est pas encore relié à une fiche d'artiste. Demande à un patron de le faire dans « Membres »." : "Aucun artiste dans l'onglet « Artistes » du Google Sheets."}</div>` : ""}
+      <div class="visuels">${liste.map((a) => `<article class="visuel" data-id="${esc(a.id)}">
+        <div class="v-banniere" ${a.banniere ? `style="background-image:url('${esc(a.banniere)}')"` : ""}>${a.banniere ? "" : "<span>Pas de bannière</span>"}</div>
+        <div class="v-corps">
+          <div class="v-photo">${a.photo ? `<img src="${esc(a.photo)}" alt="" referrerpolicy="no-referrer">` : `<span>${esc((a.nom || "?")[0].toUpperCase())}</span>`}</div>
+          <div class="v-infos"><b>${esc(a.nom || nomSite(a.id))}</b><span>${esc(a.id)}</span>
+            <a class="btn-lien" href="artiste.html#${encodeURIComponent(a.id)}" target="_blank" rel="noopener">Voir sa page</a></div>
+        </div>
+        <div class="v-actions">
+          <button type="button" class="btn contour v-photo-btn">${a.photo ? "Changer la photo" : "Ajouter une photo"}</button>
+          ${a.photo ? '<button type="button" class="btn-lien v-photo-sup">Retirer la photo</button>' : ""}
+          <button type="button" class="btn contour v-ban-btn">${a.banniere ? "Changer la bannière" : "Ajouter une bannière"}</button>
+          ${a.banniere ? '<button type="button" class="btn-lien v-ban-sup">Retirer la bannière</button>' : ""}
+        </div></article>`).join("")}</div>
+      <p class="note-petite" style="text-align:left;margin-top:16px">Conseils : photo en portrait (le haut du corps), bannière en paysage large. Les images sont réduites automatiquement avant l'envoi. Une image remplacée est mise à la corbeille du Drive. Sur le site public, la mise à jour peut prendre quelques secondes.</p>`;
+    document.querySelectorAll(".visuel").forEach((el) => {
+      const id = el.dataset.id;
+      const fin = (m) => () => { toast(m); vueArtistes(zone); };
+      el.querySelector(".v-photo-btn").onclick = (ev) => envoyerImage(ev.currentTarget, { cible: "photo", artiste: id }, { max: 1000 }, fin("Photo mise à jour"));
+      el.querySelector(".v-ban-btn").onclick = (ev) => envoyerImage(ev.currentTarget, { cible: "banniere", artiste: id }, { max: 1800 }, fin("Bannière mise à jour"));
+      const retirer = (cible, msg) => async (ev) => {
+        ev.currentTarget.disabled = true;
+        try { await api("image_retirer", { cible, artiste: id }); fin(msg)(); } catch (e) { toast(e.message); ev.currentTarget.disabled = false; }
+      };
+      if (el.querySelector(".v-photo-sup")) el.querySelector(".v-photo-sup").onclick = retirer("photo", "Photo retirée");
+      if (el.querySelector(".v-ban-sup")) el.querySelector(".v-ban-sup").onclick = retirer("banniere", "Bannière retirée");
+    });
   }
 
   // Sur mobile, chaque cellule de tableau affiche le nom de sa colonne

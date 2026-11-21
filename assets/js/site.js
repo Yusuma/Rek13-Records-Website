@@ -28,7 +28,7 @@
   };
   const initiales = (nom) => esc(String(nom || "?").replace(/[^A-Za-z0-9À-ÿ ]/g, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase());
   const visuel = (photo, nom) => photo
-    ? `<img src="${esc(photo)}" alt="${esc(nom)}" loading="lazy">`
+    ? `<img src="${esc(photo)}" alt="${esc(nom)}" loading="lazy" referrerpolicy="no-referrer">`
     : `<div class="monogramme" aria-hidden="true"><span>${initiales(nom)}</span></div>`;
   const lecteur = (url, titre) => {
     const id = idYoutube(url);
@@ -138,7 +138,7 @@
       document.title = `${a.nom} — ${C.label.nom}`;
       const sons = [...(a.sons || [])].sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")));
       const autres = C.artistes.filter((x) => x.id !== a.id).slice(0, 4);
-      main.innerHTML = `<section class="artiste-tete motif"><div class="wrap">
+      main.innerHTML = `<section class="artiste-tete motif${a.banniere ? " avec-banniere" : ""}"${a.banniere ? ` style="--banniere:url('${esc(a.banniere)}')"` : ""}><div class="wrap">
         <div class="portrait cadre">${visuel(a.photo, a.nom)}</div>
         <div><h1>${esc(a.nom)}</h1>
           <div class="etiquettes">${[a.role, a.style, a.vraiNom && "Alias de " + a.vraiNom].filter(Boolean).map((t) => `<span class="etiquette">${esc(t)}</span>`).join("")}</div>
@@ -169,14 +169,21 @@
   (pages[page] || pages.accueil)();
   if (page === "artiste") window.addEventListener("hashchange", pages.artiste);
 
-  /* ---------- Sons ajoutés depuis le back-office (Google Sheets) ----------
-     Les titres « En ligne » avec un lien YouTube s'ajoutent à ceux de contenu.js.
+  /* ---------- Données du back-office (Google Sheets) ----------
+     Les titres « En ligne » avec un lien YouTube s'ajoutent à ceux de contenu.js,
+     et les photos / bannières choisies dans le back-office remplacent celles de contenu.js.
      Une copie est gardée dans le navigateur pour un affichage immédiat. */
   const CNX = typeof REK13_CONNEXION !== "undefined" ? REK13_CONNEXION : null;
   if (!CNX || !CNX.script || !["accueil", "artiste", "artistes"].includes(page)) return;
   const origine = new Map(C.artistes.map((a) => [a.id, (a.sons || []).slice()]));
-  const appliquer = (titres) => {
+  const photoOrigine = new Map(C.artistes.map((a) => [a.id, a.photo || ""]));
+  const appliquer = (donnees) => {
+    const titres = Array.isArray(donnees) ? donnees : donnees.titres || [];
+    const visuels = Array.isArray(donnees) ? [] : donnees.artistes || [];
     C.artistes.forEach((a) => {
+      const v = visuels.find((x) => x.id === a.id);
+      a.photo = (v && v.photo) || photoOrigine.get(a.id);
+      a.banniere = (v && v.banniere) || "";
       const deja = new Set(origine.get(a.id).map((s) => idYoutube(s.youtube)));
       const ajout = titres.filter((t) => t.artiste === a.id && !deja.has(idYoutube(t.youtube)))
         .map((t) => ({ titre: t.titre, date: t.date, youtube: t.youtube }));
@@ -192,13 +199,13 @@
   let cache = null;
   try { cache = localStorage.getItem("rek13_titres"); } catch (e) {}
   if (cache) { try { appliquer(JSON.parse(cache)); rendre(); } catch (e) { cache = null; } }
-  fetch(CNX.script, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "public_titres" }) })
+  fetch(CNX.script, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "public_site" }) })
     .then((r) => r.json())
     .then((j) => {
       if (!j.ok) return;
-      const neuf = JSON.stringify(j.titres);
+      const neuf = JSON.stringify({ titres: j.titres, artistes: j.artistes });
       try { localStorage.setItem("rek13_titres", neuf); } catch (e) {}
-      if (neuf !== cache) { appliquer(j.titres); rendre(); }
+      if (neuf !== cache) { appliquer(JSON.parse(neuf)); rendre(); }
     })
     .catch(() => {});
 })();

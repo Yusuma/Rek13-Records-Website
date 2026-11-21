@@ -71,6 +71,16 @@ Si les étapes 1 à 9 sont déjà faites :
 - **Réglages** : valeur d'un achat (3000) et symbole monétaire.
 - Un titre s'affiche sur la page de l'artiste s'il a un artiste, un lien YouTube et « En ligne : Oui ». Les chiffres ne sont jamais envoyés au site public.
 
+## Mise à jour : photos et visuels des artistes
+1. Envoie les nouveaux fichiers du site sur GitHub.
+2. Colle le nouveau `google/Code.gs` dans Apps Script (remets tes 2 valeurs Discord), Ctrl+S.
+3. Relance **installer** : Google demande une nouvelle autorisation pour **Google Drive**. Accepte-la (Paramètres avancés → Accéder à Rek13 Back-office → Autoriser).
+4. Publie une nouvelle version (voir « Au quotidien »).
+
+- **Mon compte** : chaque membre peut changer sa photo de profil ou revenir à son avatar Discord.
+- **Artistes** : photo (tuile + page) et bannière (haut de la page) ; Patron et Staff pour tous, un artiste pour sa fiche.
+- Les images vont dans le dossier Drive « Rek13 Records — Images » (créé automatiquement). Ne le supprime pas.
+
 ## Dépannage
 | Ce que tu vois | Solution |
 |---|---|
