@@ -85,7 +85,7 @@
     { id: "titres", nom: "Titres & sons", roles: ["Staff", "Patron"] },
     { id: "artistes", nom: "Artistes", roles: ["Artiste", "Staff", "Patron"] },
     { id: "actus", nom: "Actus", roles: ["Staff", "Patron"], bientot: true },
-    { id: "label", nom: "Label & contact", roles: ["Patron"], bientot: true },
+    { id: "label", nom: "Label & contact", roles: ["Patron"] },
     { id: "membres", nom: "Membres", roles: ["Patron"] },
     { id: "compte", nom: "Mon compte", roles: ["Artiste", "Staff", "Patron"] }
   ];
@@ -174,7 +174,7 @@
     const m = mods.find((x) => x.id === id);
     const zone = $("#zone");
     if (m.bientot) { zone.innerHTML = `<h1 class="admin-titre">${esc(m.nom)}</h1><div class="vide">Ce module arrive à la prochaine étape.</div>`; return; }
-    ({ accueil: vueAccueil, membres: vueMembres, compte: vueCompte, titres: vueTitres, tableau: vueTableau, artistes: vueArtistes })[id](zone);
+    ({ accueil: vueAccueil, membres: vueMembres, compte: vueCompte, titres: vueTitres, tableau: vueTableau, artistes: vueArtistes, label: vueLabel })[id](zone);
   }
 
   function vueAccueil(zone) {
@@ -271,8 +271,8 @@
      ===================================================================== */
   const nf = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
   let DEVISE = "";
-  const argent = (v) => (v === null || v === undefined || v === "") ? "–" : nf.format(Math.round(v)) + (DEVISE ? " " + DEVISE : "");
-  const pct = (v) => (v === null || v === undefined || v === "") ? "–" : Math.round(v * 1000) / 10 + " %";
+  const argent = (v) => (v === null || v === undefined || v === "") ? "–" : nf.format(Math.round(v)) + (DEVISE ? "\u202f" + DEVISE : "");
+  const pct = (v) => (v === null || v === undefined || v === "") ? "–" : Math.round(v * 1000) / 10 + "\u202f%";
   const dateCourte = (d) => d ? new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "–";
   const somme = (l, k) => l.reduce((t, x) => t + (Number(x[k]) || 0), 0);
   const idYt = (u) => { const m = String(u || "").match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/); return m ? m[1] : ""; };
@@ -491,6 +491,68 @@
       if (el.querySelector(".v-photo-sup")) el.querySelector(".v-photo-sup").onclick = retirer("photo", "Photo retirée");
       if (el.querySelector(".v-ban-sup")) el.querySelector(".v-ban-sup").onclick = retirer("banniere", "Bannière retirée");
     });
+  }
+
+  /* =====================================================================
+     LABEL & CONTACT : contacts, ligne directe, captures du studio
+     ===================================================================== */
+  async function vueLabel(zone) {
+    chargement(zone, "Label & contact");
+    let c;
+    try { c = (await api("contact_lire")).contact; } catch (e) { return echec(zone, "Label & contact", e); }
+    const tels = c.telephones.length ? c.telephones.slice() : [{ nom: "", numero: "" }];
+    zone.innerHTML = `<h1 class="admin-titre">Label & contact</h1>
+      <p class="sous-titre">Ce que tu enregistres ici remplace la page Contact du site. Tout est aussi visible dans les onglets « Contacts » et « Réglages » du Google Sheets.</p>
+      <form id="fContact" class="panneau panneau-large">
+        <h3>Contacts</h3>
+        <div id="tels" class="tels"></div>
+        <button type="button" class="btn contour" id="ajTel">+ Ajouter un contact</button>
+        <label>Texte d'introduction<textarea id="cIntro" rows="2" maxlength="500" placeholder="Booking, collaboration, envie de rejoindre le label : contactez-nous.">${esc(c.intro)}</textarea></label>
+        <label>Ligne directe<input id="cLigne" maxlength="300" placeholder="Ligne directe via l'application Service : …" value="${esc(c.ligne)}"></label>
+        <h3 style="margin-top:8px">Le studio</h3>
+        <label>Où nous trouver<textarea id="cStudio" rows="3" maxlength="600" placeholder="Ex. : au sud de Vinewood, à côté du parking. Sonnez à la porte rouge.">${esc(c.studioTexte)}</textarea></label>
+        <div class="captures">${[1, 2, 3].map((i) => { const u = c["studio" + i]; return `<div class="capture" data-i="${i}">
+          <div class="cap-img">${u ? `<img src="${esc(u)}" alt="Capture ${i}" referrerpolicy="no-referrer">` : `<span>Capture ${i}</span>`}</div>
+          <button type="button" class="btn contour cap-btn">${u ? "Changer" : "Ajouter"} la capture ${i}</button>
+          ${u ? `<button type="button" class="btn-lien cap-sup">Retirer</button>` : ""}</div>`; }).join("")}</div>
+        <p class="note-petite" style="text-align:left;margin:0">Les captures s'envoient tout de suite (pas besoin d'enregistrer). Les textes et les contacts, eux, s'enregistrent avec le bouton ci-dessous.</p>
+        <div class="actions-form"><span class="espace"></span><a class="btn contour" href="contact.html" target="_blank" rel="noopener">Voir la page Contact</a><button class="btn" id="cEnr">Enregistrer</button></div>
+      </form>`;
+    const lireTels = () => [...document.querySelectorAll("#tels .tel")].map((r) => ({ nom: r.querySelector(".t-nom").value, numero: r.querySelector(".t-num").value }));
+    const dessiner = (liste) => {
+      $("#tels").innerHTML = liste.map((t, i) => `<div class="tel">
+        <label>Nom<input class="t-nom" maxlength="80" placeholder="ex. Jaze — Patron" value="${esc(t.nom)}"></label>
+        <label>Numéro<input class="t-num" maxlength="40" placeholder="ex. 555-0134" value="${esc(t.numero)}"></label>
+        <div class="t-actions"><button type="button" class="icone" data-a="haut" data-i="${i}" aria-label="Monter" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" class="icone" data-a="bas" data-i="${i}" aria-label="Descendre" ${i === liste.length - 1 ? "disabled" : ""}>↓</button><button type="button" class="icone danger-i" data-a="sup" data-i="${i}" aria-label="Supprimer">✕</button></div></div>`).join("") || `<div class="vide">Aucun contact.</div>`;
+      document.querySelectorAll("#tels [data-a]").forEach((b) => (b.onclick = () => {
+        const l = lireTels(), i = +b.dataset.i;
+        if (b.dataset.a === "sup") l.splice(i, 1);
+        if (b.dataset.a === "haut" && i > 0) [l[i - 1], l[i]] = [l[i], l[i - 1]];
+        if (b.dataset.a === "bas" && i < l.length - 1) [l[i + 1], l[i]] = [l[i], l[i + 1]];
+        dessiner(l);
+      }));
+    };
+    dessiner(tels);
+    $("#ajTel").onclick = () => { const l = lireTels(); l.push({ nom: "", numero: "" }); dessiner(l); document.querySelector("#tels .tel:last-child .t-nom").focus(); };
+    // Les textes non enregistrés sont gardés si on envoie une capture entre-temps
+    const brouillon = () => ({ tels: lireTels(), intro: $("#cIntro").value, ligne: $("#cLigne").value, studio: $("#cStudio").value });
+    const recharger = async (msg, b) => {
+      toast(msg); await vueLabel(zone);
+      if (b) { dessiner(b.tels); $("#cIntro").value = b.intro; $("#cLigne").value = b.ligne; $("#cStudio").value = b.studio; }
+    };
+    document.querySelectorAll(".capture").forEach((el) => {
+      const cible = "studio" + el.dataset.i;
+      el.querySelector(".cap-btn").onclick = (ev) => { const b = brouillon(); envoyerImage(ev.currentTarget, { cible }, { max: 1600 }, () => recharger("Capture enregistrée", b)); };
+      const sup = el.querySelector(".cap-sup");
+      if (sup) sup.onclick = async () => { const b = brouillon(); sup.disabled = true; try { await api("image_retirer", { cible }); recharger("Capture retirée", b); } catch (e) { toast(e.message); sup.disabled = false; } };
+    });
+    $("#fContact").onsubmit = async (e) => {
+      e.preventDefault(); $("#cEnr").disabled = true;
+      try {
+        await api("contact_enregistrer", { contact: { telephones: lireTels(), intro: $("#cIntro").value, ligne: $("#cLigne").value, studioTexte: $("#cStudio").value } });
+        recharger("Page Contact mise à jour");
+      } catch (err) { toast(err.message); $("#cEnr").disabled = false; }
+    };
   }
 
   // Sur mobile, chaque cellule de tableau affiche le nom de sa colonne

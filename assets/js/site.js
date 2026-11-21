@@ -155,9 +155,24 @@
     },
     contact() {
       const k = C.contact;
+      const studio = k.studio || { texte: "", images: [] };
       main.innerHTML = `<section class="bandeau motif"><div class="wrap"><h1>Contact</h1><p>${esc(k.intro)}</p></div></section>
       <section class="band"><div class="wrap"><div class="contacts">${k.telephones.map((t) => `<div class="contact cadre"><div class="surtitre">${esc(t.nom)}</div><div class="num">${esc(t.numero)}</div></div>`).join("")}</div>
-        ${k.ligneDirecte ? `<div class="ligne-directe">${esc(k.ligneDirecte)}</div>` : ""}</div></section>`;
+        ${k.ligneDirecte ? `<div class="ligne-directe">${esc(k.ligneDirecte)}</div>` : ""}</div></section>
+      ${studio.texte || studio.images.length ? `<section class="band" style="padding-top:0"><div class="wrap">
+        <div class="titre-section"><div><div class="surtitre">Le studio</div><h2>Où nous trouver</h2></div></div>
+        ${studio.texte ? `<p class="sous-titre" style="margin-bottom:26px">${esc(studio.texte)}</p>` : ""}
+        <div class="galerie">${studio.images.map((u, i) => `<button class="galerie-img" data-src="${esc(u)}" aria-label="Agrandir la capture ${i + 1}"><img src="${esc(u)}" alt="Capture ${i + 1} : emplacement du studio" loading="lazy" referrerpolicy="no-referrer"></button>`).join("")}</div>
+      </div></section>` : ""}`;
+      document.querySelectorAll(".galerie-img").forEach((b) => (b.onclick = () => {
+        const ov = document.createElement("div");
+        ov.className = "visionneuse";
+        ov.innerHTML = `<img src="${esc(b.dataset.src)}" alt="" referrerpolicy="no-referrer"><button aria-label="Fermer">✕</button>`;
+        const fermer = () => { ov.remove(); document.removeEventListener("keydown", echap); };
+        const echap = (e) => { if (e.key === "Escape") fermer(); };
+        ov.onclick = fermer; document.addEventListener("keydown", echap);
+        document.body.appendChild(ov);
+      }));
     },
     introuvable() {
       main.innerHTML = `<section class="band motif"><div class="wrap"><div class="bientot cadre"><h2>Page introuvable</h2>
@@ -174,12 +189,21 @@
      et les photos / bannières choisies dans le back-office remplacent celles de contenu.js.
      Une copie est gardée dans le navigateur pour un affichage immédiat. */
   const CNX = typeof REK13_CONNEXION !== "undefined" ? REK13_CONNEXION : null;
-  if (!CNX || !CNX.script || !["accueil", "artiste", "artistes"].includes(page)) return;
+  if (!CNX || !CNX.script || !["accueil", "artiste", "artistes", "contact"].includes(page)) return;
   const origine = new Map(C.artistes.map((a) => [a.id, (a.sons || []).slice()]));
   const photoOrigine = new Map(C.artistes.map((a) => [a.id, a.photo || ""]));
+  const contactOrigine = JSON.parse(JSON.stringify(C.contact));
   const appliquer = (donnees) => {
     const titres = Array.isArray(donnees) ? donnees : donnees.titres || [];
     const visuels = Array.isArray(donnees) ? [] : donnees.artistes || [];
+    // Contact : ce qui est rempli dans le back-office remplace contenu.js
+    const k = (!Array.isArray(donnees) && donnees.contact) || {};
+    C.contact = {
+      intro: k.intro || contactOrigine.intro,
+      telephones: k.telephones && k.telephones.length ? k.telephones : contactOrigine.telephones,
+      ligneDirecte: k.ligneDirecte || contactOrigine.ligneDirecte,
+      studio: k.studio || { texte: "", images: [] }
+    };
     C.artistes.forEach((a) => {
       const v = visuels.find((x) => x.id === a.id);
       a.photo = (v && v.photo) || photoOrigine.get(a.id);
@@ -203,7 +227,7 @@
     .then((r) => r.json())
     .then((j) => {
       if (!j.ok) return;
-      const neuf = JSON.stringify({ titres: j.titres, artistes: j.artistes });
+      const neuf = JSON.stringify({ titres: j.titres, artistes: j.artistes, contact: j.contact });
       try { localStorage.setItem("rek13_titres", neuf); } catch (e) {}
       if (neuf !== cache) { appliquer(JSON.parse(neuf)); rendre(); }
     })

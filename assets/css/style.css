@@ -332,3 +332,29 @@ span.avatar.vide-av,span.vide-av{display:inline-grid!important;place-items:cente
 .v-actions .btn-lien{font-size:13px;min-height:28px;justify-self:center}
 .v-photo-sup{grid-column:1}.v-ban-sup{grid-column:2}
 .v-photo-btn{grid-column:1;grid-row:1}.v-ban-btn{grid-column:2;grid-row:1}.v-photo-sup{grid-row:2}.v-ban-sup{grid-row:2}
+
+/* ---------- Label & contact ---------- */
+.panneau-large{max-width:none}
+.admin textarea{font:16px/1.5 var(--texte);padding:10px 12px;border:1px solid var(--ligne);border-radius:var(--arrondi-petit);background:var(--nuit);color:var(--blanc);width:100%;resize:vertical}
+.admin textarea:focus-visible{outline:3px solid var(--vif);outline-offset:1px}
+.tels{display:grid;gap:10px}
+.tel{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:10px;align-items:end}
+.t-actions{display:flex;gap:6px}
+.icone{width:44px;height:46px;border-radius:var(--arrondi-petit);border:1px solid var(--ligne);background:var(--nuit);color:var(--blanc);font-size:17px;cursor:pointer}
+.icone:hover:not(:disabled){border-color:var(--blanc)}
+.icone:disabled{opacity:.3;cursor:default}
+.icone.danger-i{color:#ff8a80}
+.captures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.capture{display:grid;gap:8px;align-content:start}
+.cap-img{aspect-ratio:16/10;border-radius:var(--arrondi-petit);overflow:hidden;background:var(--nuit);border:1px dashed var(--ligne);display:grid;place-items:center;color:var(--gris);font-size:14px}
+.cap-img img{width:100%;height:100%;object-fit:cover}
+.capture .btn{min-height:42px;font-size:14px;padding:0 10px}
+.capture .btn-lien{justify-self:center;font-size:13px;min-height:28px}
+@media (max-width:760px){.captures{grid-template-columns:1fr}.tel{grid-template-columns:1fr 1fr}.t-actions{grid-column:1/-1}}
+.galerie{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px}
+.galerie-img{padding:0;border:0;background:var(--nuit-2);border-radius:var(--arrondi);overflow:hidden;cursor:zoom-in;aspect-ratio:16/10;box-shadow:0 0 0 3px var(--blanc),0 0 0 6px var(--vif)}
+.galerie-img img{width:100%;height:100%;object-fit:cover;transition:transform .3s}
+.galerie-img:hover img{transform:scale(1.04)}
+.visionneuse{position:fixed;inset:0;z-index:200;background:rgba(10,1,2,.92);display:grid;place-items:center;padding:24px;cursor:zoom-out}
+.visionneuse img{max-width:100%;max-height:100%;border-radius:var(--arrondi);box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.visionneuse button{position:absolute;top:16px;right:16px;width:48px;height:48px;border-radius:50%;border:2px solid var(--blanc);background:transparent;color:var(--blanc);font-size:20px;cursor:pointer}

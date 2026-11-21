@@ -81,6 +81,15 @@ Si les étapes 1 à 9 sont déjà faites :
 - **Artistes** : photo (tuile + page) et bannière (haut de la page) ; Patron et Staff pour tous, un artiste pour sa fiche.
 - Les images vont dans le dossier Drive « Rek13 Records — Images » (créé automatiquement). Ne le supprime pas.
 
+## Mise à jour : Label & contact
+1. Envoie les nouveaux fichiers du site sur GitHub.
+2. Colle le nouveau `google/Code.gs` dans Apps Script (remets tes 2 valeurs Discord), Ctrl+S.
+3. Relance **installer** : il ajoute l'onglet **Contacts**.
+4. Publie une nouvelle version (voir « Au quotidien »).
+
+- **Label & contact** (patrons) : contacts et numéros, texte d'introduction, ligne directe, et jusqu'à 3 captures pour montrer où est le studio.
+- Tant que rien n'est enregistré dans ce module, la page Contact garde les numéros de `contenu.js`.
+
 ## Dépannage
 | Ce que tu vois | Solution |
 |---|---|

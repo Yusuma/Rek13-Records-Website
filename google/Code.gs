@@ -42,6 +42,7 @@ function installer() {
   );
   f.getRange(2, C.id + 1, 500, 5).setFontColor("#888888");
   dossierImages();
+  installerContact(SpreadsheetApp.getActiveSpreadsheet());
   // Clé secrète qui signe les sessions (générée une seule fois)
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty("CLE_SESSIONS")) props.setProperty("CLE_SESSIONS", Utilities.getUuid() + Utilities.getUuid());
@@ -63,7 +64,7 @@ function doPost(e) {
     const req = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     const actions = { connexion, moi, membres_liste, membre_ajouter, membre_modifier, membre_supprimer, changer_mon_nom,
       public_titres, public_site, artistes_liste, titres_liste, titre_enregistrer, titre_supprimer, tableau,
-      image_envoyer, image_retirer };
+      image_envoyer, image_retirer, contact_lire, contact_enregistrer };
     const fn = actions[req.action];
     if (!fn) return json({ ok: false, erreur: "Action inconnue" });
     return json(fn(req));
@@ -530,6 +531,10 @@ function supprimerAncienne(url) {
 function cibleImage(req, m) {
   const cible = String(req.cible || "");
   if (cible === "avatar") return { cible };
+  if (/^studio[123]$/.test(cible)) {
+    if (m.role !== "Patron") throw new Error("Réservé aux patrons.");
+    return { cible };
+  }
   if (cible !== "photo" && cible !== "banniere") throw new Error("Type d'image inconnu.");
   const a = lireArtistes().find((x) => x.id === String(req.artiste || ""));
   if (!a) throw new Error("Artiste introuvable.");
@@ -543,6 +548,12 @@ function ecrireImage(m, c, url) {
     const actuel = trouverParCle(lireMembres(f), m.cle);
     const ancienne = actuel.photo;
     f.getRange(actuel.ligne, C.photo + 1).setValue(url);
+    return ancienne;
+  }
+  if (/^studio[123]$/.test(c.cible)) {
+    const cle = "studio" + c.cible.slice(-1);
+    const ancienne = lireContact()[cle] || "";
+    ecrireReglage(CLES_CONTACT[cle], url);
     return ancienne;
   }
   const a = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
@@ -560,7 +571,7 @@ function image_envoyer(req) {
   if (!donnees) throw new Error("Aucune image reçue.");
   const octets = Utilities.base64Decode(donnees);
   if (octets.length > TAILLE_MAX_IMAGE) throw new Error("Image trop lourde (3 Mo maximum).");
-  const nom = (c.cible === "avatar" ? "avatar-" + (m.id || "membre") : c.cible + "-" + c.artiste.id) + "-" + Date.now() + ".jpg";
+  const nom = (c.cible === "avatar" ? "avatar-" + (m.id || "membre") : c.artiste ? c.cible + "-" + c.artiste.id : c.cible) + "-" + Date.now() + ".jpg";
   const fichier = dossierImages().createFile(Utilities.newBlob(octets, "image/jpeg", nom));
   fichier.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   const url = urlImage(fichier.getId());
@@ -582,6 +593,104 @@ function public_site() {
   return {
     ok: true,
     titres: public_titres().titres,
-    artistes: lireArtistes().filter((a) => a.photo || a.banniere).map((a) => ({ id: a.id, photo: a.photo, banniere: a.banniere }))
+    artistes: lireArtistes().filter((a) => a.photo || a.banniere).map((a) => ({ id: a.id, photo: a.photo, banniere: a.banniere })),
+    contact: contactPublic()
   };
+}
+
+/* =====================================================================
+   8) LABEL & CONTACT
+   Onglet « Contacts » : un contact par ligne (nom, numéro).
+   Les textes et les 3 captures du studio sont dans l'onglet « Réglages ».
+   ===================================================================== */
+const ONGLET_CONTACTS = "Contacts";
+const CLES_CONTACT = {
+  intro: "Contact : introduction",
+  ligne: "Contact : ligne directe",
+  studioTexte: "Studio : description",
+  studio1: "Studio : capture 1",
+  studio2: "Studio : capture 2",
+  studio3: "Studio : capture 3"
+};
+
+function installerContact(ss) {
+  let f = ss.getSheetByName(ONGLET_CONTACTS);
+  if (!f) {
+    f = ss.insertSheet(ONGLET_CONTACTS);
+    f.appendRow(["Nom", "Numéro"]);
+  }
+  f.getRange(1, 1, 1, 2).setValues([["Nom", "Numéro"]]).setFontWeight("bold").setFontColor("#ffffff").setBackground("#800303");
+  f.setFrozenRows(1);
+  f.setColumnWidths(1, 2, 220);
+  f.getRange(2, 2, 300, 1).setNumberFormat("@");
+}
+
+function feuilleReglages() {
+  const g = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_REGLAGES);
+  if (!g) throw new Error("Onglet « Réglages » introuvable : relance la fonction installer().");
+  return g;
+}
+
+function ecrireReglage(libelle, valeur) {
+  const g = feuilleReglages();
+  const n = g.getLastRow() - 1;
+  const cles = n > 0 ? g.getRange(2, 1, n, 1).getValues().map((x) => String(x[0]).trim()) : [];
+  const i = cles.indexOf(libelle);
+  if (i >= 0) g.getRange(i + 2, 2).setValue(valeur);
+  else g.appendRow([libelle, valeur]);
+}
+
+function lireContact() {
+  const g = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_REGLAGES);
+  const o = { intro: "", ligne: "", studioTexte: "", studio1: "", studio2: "", studio3: "" };
+  if (g && g.getLastRow() > 1) {
+    const inverse = {};
+    Object.keys(CLES_CONTACT).forEach((k) => (inverse[CLES_CONTACT[k]] = k));
+    g.getRange(2, 1, g.getLastRow() - 1, 2).getValues().forEach(([k, v]) => {
+      const cle = inverse[String(k).trim()];
+      if (cle) o[cle] = String(v || "");
+    });
+  }
+  const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_CONTACTS);
+  o.telephones = f && f.getLastRow() > 1
+    ? f.getRange(2, 1, f.getLastRow() - 1, 2).getValues()
+        .map((v) => ({ nom: String(v[0] || "").trim(), numero: String(v[1] || "").trim() }))
+        .filter((t) => t.nom || t.numero)
+    : [];
+  return o;
+}
+
+function contactPublic() {
+  const c = lireContact();
+  return {
+    intro: c.intro,
+    ligneDirecte: c.ligne,
+    telephones: c.telephones,
+    studio: { texte: c.studioTexte, images: [c.studio1, c.studio2, c.studio3].filter(Boolean) }
+  };
+}
+
+function contact_lire(req) {
+  membreConnecte(req, ["Patron"]);
+  return { ok: true, contact: lireContact() };
+}
+
+function contact_enregistrer(req) {
+  membreConnecte(req, ["Patron"]);
+  const d = req.contact || {};
+  const texte = (v, max) => String(v || "").trim().slice(0, max);
+  const telephones = (Array.isArray(d.telephones) ? d.telephones : []).slice(0, 30)
+    .map((t) => ({ nom: texte(t && t.nom, 80), numero: texte(t && t.numero, 40) }))
+    .filter((t) => t.nom || t.numero);
+  return avecVerrou(() => {
+    ecrireReglage(CLES_CONTACT.intro, texte(d.intro, 500));
+    ecrireReglage(CLES_CONTACT.ligne, texte(d.ligne, 300));
+    ecrireReglage(CLES_CONTACT.studioTexte, texte(d.studioTexte, 600));
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let f = ss.getSheetByName(ONGLET_CONTACTS);
+    if (!f) { installerContact(ss); f = ss.getSheetByName(ONGLET_CONTACTS); }
+    if (f.getLastRow() > 1) f.getRange(2, 1, f.getLastRow() - 1, 2).clearContent();
+    if (telephones.length) f.getRange(2, 1, telephones.length, 2).setValues(telephones.map((t) => [t.nom, "'" + t.numero]));
+    return { ok: true };
+  });
 }
