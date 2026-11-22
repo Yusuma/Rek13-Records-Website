@@ -64,7 +64,7 @@ function doPost(e) {
     const req = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     const actions = { connexion, moi, membres_liste, membre_ajouter, membre_modifier, membre_supprimer, changer_mon_nom,
       public_titres, public_site, artistes_liste, titres_liste, titre_enregistrer, titre_supprimer, tableau,
-      image_envoyer, image_retirer, contact_lire, contact_enregistrer };
+      image_envoyer, image_retirer, contact_lire, contact_enregistrer, artiste_enregistrer, artiste_supprimer };
     const fn = actions[req.action];
     if (!fn) return json({ ok: false, erreur: "Action inconnue" });
     return json(fn(req));
@@ -278,7 +278,8 @@ function verifier(jeton) {
    6) COMPTA : ARTISTES, TITRES, RÉGLAGES
    ===================================================================== */
 const ONGLET_ARTISTES = "Artistes";
-const COLONNES_ARTISTES = ["ID fiche", "Nom", "% artiste", "Notes", "Photo (auto)", "Bannière (auto)"];
+const COLONNES_ARTISTES = ["ID fiche", "Nom", "% artiste", "Notes", "Photo (auto)", "Bannière (auto)", "Rôle", "Style", "Vrai nom", "Bio", "Réseaux", "Visible sur le site"];
+const A = { id: 0, nom: 1, pct: 2, notes: 3, photo: 4, banniere: 5, role: 6, style: 7, vraiNom: 8, bio: 9, reseaux: 10, visible: 11 };
 const ONGLET_TITRES = "Titres";
 const COLONNES_TITRES = ["ID (auto)", "Titre", "Artiste (ID fiche)", "Date de sortie", "Lien YouTube", "En ligne", "Achats", "Valeur d'un achat", "% artiste", "Valeur totale", "Part artiste", "Part label", "Ajouté le (auto)"];
 const T = { id: 0, titre: 1, artiste: 2, date: 3, youtube: 4, enLigne: 5, achats: 6, prix: 7, pct: 8, valeur: 9, partArt: 10, partLab: 11, ajoute: 12 };
@@ -300,7 +301,8 @@ function installerCompta(ss) {
      ["shonyg", "ShonyG", 0.7, ""], ["jahseh", "Jahseh", 0.7, ""], ["jayjay", "JayJay", 0.7, ""]].forEach((r) => a.appendRow(r));
   }
   a.getRange(2, 3, 300, 1).setNumberFormat("0%");
-  a.setColumnWidths(1, 6, 160);
+  a.getRange(2, A.visible + 1, 300, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(["Oui", "Non"], true).build());
+  a.setColumnWidths(1, COLONNES_ARTISTES.length, 160);
   // Réglages
   let g = ss.getSheetByName(ONGLET_REGLAGES);
   if (!g) {
@@ -367,7 +369,13 @@ function lireArtistes() {
   const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
   if (!f || f.getLastRow() < 2) return [];
   return f.getRange(2, 1, f.getLastRow() - 1, COLONNES_ARTISTES.length).getValues()
-    .map((v, i) => ({ ligne: i + 2, id: String(v[0] || "").trim(), nom: String(v[1] || "").trim(), pct: pctLu(v[2]) || 0, photo: String(v[4] || ""), banniere: String(v[5] || "") }))
+    .map((v, i) => ({
+      ligne: i + 2, id: String(v[A.id] || "").trim(), nom: String(v[A.nom] || "").trim(), pct: pctLu(v[A.pct]) || 0,
+      photo: String(v[A.photo] || ""), banniere: String(v[A.banniere] || ""),
+      role: String(v[A.role] || "").trim(), style: String(v[A.style] || "").trim(), vraiNom: String(v[A.vraiNom] || "").trim(),
+      bio: String(v[A.bio] || "").trim(), reseaux: lireReseaux(v[A.reseaux]),
+      visible: String(v[A.visible] || "").trim().toLowerCase() !== "non"
+    }))
     .filter((a) => a.id);
 }
 
@@ -414,7 +422,7 @@ function public_titres() {
 function artistes_liste(req) {
   const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
   const voitPct = m.role !== "Artiste";
-  return { ok: true, artistes: lireArtistes().map((a) => ({ id: a.id, nom: a.nom, pct: voitPct ? a.pct : undefined, photo: a.photo, banniere: a.banniere })), reglages: lireReglages() };
+  return { ok: true, artistes: lireArtistes().map((a) => { const o = sansLigne(a); if (!voitPct) delete o.pct; return o; }), reglages: lireReglages() };
 }
 
 function titres_liste(req) {
@@ -593,7 +601,7 @@ function public_site() {
   return {
     ok: true,
     titres: public_titres().titres,
-    artistes: lireArtistes().filter((a) => a.photo || a.banniere).map((a) => ({ id: a.id, photo: a.photo, banniere: a.banniere })),
+    artistes: lireArtistes().map((a) => ({ id: a.id, nom: a.nom, role: a.role, style: a.style, vraiNom: a.vraiNom, bio: a.bio, reseaux: a.reseaux, photo: a.photo, banniere: a.banniere, visible: a.visible })),
     contact: contactPublic()
   };
 }
@@ -693,4 +701,84 @@ function contact_enregistrer(req) {
     if (telephones.length) f.getRange(2, 1, telephones.length, 2).setValues(telephones.map((t) => [t.nom, "'" + t.numero]));
     return { ok: true };
   });
+}
+
+/* =====================================================================
+   9) FICHES ARTISTES
+   Créer : Patron, Staff. Modifier : Patron, Staff (le % : Patron seulement),
+   l'artiste lui-même pour sa bio, son style, son vrai nom et ses réseaux.
+   Supprimer : Patron.
+   ===================================================================== */
+// Réseaux : une ligne par lien, « Nom | https://… » (ex. « Instagram | https://instagram.com/… »)
+function lireReseaux(v) {
+  return String(v || "").split(/\n+/).map((l) => {
+    const i = l.indexOf("|");
+    const nom = (i >= 0 ? l.slice(0, i) : "").trim();
+    const lien = (i >= 0 ? l.slice(i + 1) : l).trim();
+    return { nom: nom || "Lien", lien };
+  }).filter((r) => /^https?:\/\//i.test(r.lien));
+}
+function ecrireReseaux(liste) {
+  return (Array.isArray(liste) ? liste : []).slice(0, 10)
+    .map((r) => ({ nom: String((r && r.nom) || "").replace(/[|\n]/g, " ").trim().slice(0, 40), lien: String((r && r.lien) || "").trim().slice(0, 300) }))
+    .filter((r) => /^https?:\/\//i.test(r.lien))
+    .map((r) => (r.nom || "Lien") + " | " + r.lien).join("\n");
+}
+function identifiant(nom) {
+  return String(nom || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+}
+
+function artiste_enregistrer(req) {
+  const m = membreConnecte(req, ["Patron", "Staff", "Artiste"]);
+  const d = req.artiste || {};
+  const texte = (v, max) => String(v || "").trim().slice(0, max);
+  return avecVerrou(() => {
+    const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
+    if (!f) throw new Error("Onglet « Artistes » introuvable : relance la fonction installer().");
+    const tous = lireArtistes();
+    const existant = d.id ? tous.find((a) => a.id === String(d.id)) : null;
+    if (d.id && !existant) throw new Error("Artiste introuvable (la liste a peut-être changé : recharge la page).");
+    if (!existant && m.role === "Artiste") throw new Error("Seuls les patrons et le staff peuvent ajouter un artiste.");
+    if (existant && m.role === "Artiste" && m.artiste !== existant.id) throw new Error("Tu ne peux modifier que ta propre fiche.");
+    const nom = texte(d.nom, 60);
+    if (m.role !== "Artiste" && nom.length < 2) throw new Error("Le nom de l'artiste est obligatoire.");
+    const commun = [texte(d.style, 60), texte(d.vraiNom, 60), texte(d.bio, 1500), ecrireReseaux(d.reseaux)];
+    const lirePct = () => { const n = Number(d.pct); if (d.pct === "" || d.pct == null || isNaN(n) || n < 0 || n > 1) throw new Error("Pourcentage invalide."); return n; };
+    // Tout est vérifié avant la première écriture : une erreur ne laisse jamais une fiche à moitié modifiée
+    const pctVal = m.role === "Patron" && d.pct !== undefined ? lirePct() : null;
+    if (!existant) {
+      const id = identifiant(d.idSouhaite || nom);
+      if (!id) throw new Error("Impossible de créer un identifiant à partir de ce nom.");
+      if (tous.some((a) => a.id === id)) throw new Error("Un artiste utilise déjà l'identifiant « " + id + " ». Choisis un autre nom ou identifiant.");
+      f.appendRow([id, nom, pctVal === null ? 0 : pctVal, "", "", "", texte(d.role, 60) || "Artiste", commun[0], commun[1], commun[2], commun[3], d.visible === false ? "Non" : "Oui"]);
+      return { ok: true, id };
+    }
+    const r = existant.ligne;
+    f.getRange(r, A.style + 1, 1, 4).setValues([commun]);
+    if (m.role !== "Artiste") {
+      f.getRange(r, A.nom + 1).setValue(nom);
+      f.getRange(r, A.role + 1).setValue(texte(d.role, 60));
+      f.getRange(r, A.visible + 1).setValue(d.visible === false ? "Non" : "Oui");
+    }
+    if (pctVal !== null) f.getRange(r, A.pct + 1).setValue(pctVal);
+    return { ok: true, id: existant.id };
+  });
+}
+
+function artiste_supprimer(req) {
+  membreConnecte(req, ["Patron"]);
+  let photos = [];
+  const r = avecVerrou(() => {
+    const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
+    const a = lireArtistes().find((x) => x.id === String(req.id));
+    if (!a) throw new Error("Artiste introuvable.");
+    const titres = lireTitres(feuilleTitres()).filter((t) => t.artiste === a.id).length;
+    if (titres && !req.confirme) return { ok: false, erreur: "TITRES_LIES", titres };
+    photos = [a.photo, a.banniere];
+    f.deleteRow(a.ligne);
+    return { ok: true };
+  });
+  photos.forEach(supprimerAncienne);
+  return r;
 }

@@ -131,6 +131,10 @@
     artiste() {
       const id = decodeURIComponent(location.hash.slice(1));
       const a = artiste(id);
+      if (!a && document.body.dataset.attente) {
+        main.innerHTML = `<section class="band"><div class="wrap"><div class="vide">Chargement de l'artiste…</div></div></section>`;
+        return;
+      }
       if (!a) {
         main.innerHTML = `<section class="band"><div class="wrap"><h1 style="font-size:44px">Artiste introuvable</h1><p class="sous-titre" style="margin:16px 0 24px">Ce lien ne correspond à aucun artiste du label.</p><a class="btn" href="artistes.html">Voir tous les artistes</a></div></section>`;
         return;
@@ -189,13 +193,13 @@
      et les photos / bannières choisies dans le back-office remplacent celles de contenu.js.
      Une copie est gardée dans le navigateur pour un affichage immédiat. */
   const CNX = typeof REK13_CONNEXION !== "undefined" ? REK13_CONNEXION : null;
-  if (!CNX || !CNX.script || !["accueil", "artiste", "artistes", "contact"].includes(page)) return;
-  const origine = new Map(C.artistes.map((a) => [a.id, (a.sons || []).slice()]));
-  const photoOrigine = new Map(C.artistes.map((a) => [a.id, a.photo || ""]));
+  if (!CNX || !CNX.script || !["accueil", "artiste", "artistes", "contact", "label"].includes(page)) return;
+  // Copie de contenu.js telle quelle, pour repartir de zéro à chaque mise à jour
+  const base = JSON.parse(JSON.stringify(C.artistes));
   const contactOrigine = JSON.parse(JSON.stringify(C.contact));
   const appliquer = (donnees) => {
     const titres = Array.isArray(donnees) ? donnees : donnees.titres || [];
-    const visuels = Array.isArray(donnees) ? [] : donnees.artistes || [];
+    const fiches = Array.isArray(donnees) ? [] : donnees.artistes || [];
     // Contact : ce qui est rempli dans le back-office remplace contenu.js
     const k = (!Array.isArray(donnees) && donnees.contact) || {};
     C.contact = {
@@ -204,15 +208,26 @@
       ligneDirecte: k.ligneDirecte || contactOrigine.ligneDirecte,
       studio: k.studio || { texte: "", images: [] }
     };
-    C.artistes.forEach((a) => {
-      const v = visuels.find((x) => x.id === a.id);
-      a.photo = (v && v.photo) || photoOrigine.get(a.id);
-      a.banniere = (v && v.banniere) || "";
-      const deja = new Set(origine.get(a.id).map((s) => idYoutube(s.youtube)));
-      const ajout = titres.filter((t) => t.artiste === a.id && !deja.has(idYoutube(t.youtube)))
-        .map((t) => ({ titre: t.titre, date: t.date, youtube: t.youtube }));
-      a.sons = origine.get(a.id).concat(ajout);
+    // Artistes : l'ordre et les fiches du Google Sheets d'abord, puis ceux de contenu.js absents du Sheets.
+    // Un champ vide dans le Sheets garde la valeur de contenu.js ; « Visible : Non » retire l'artiste du site.
+    const liste = [];
+    fiches.forEach((f) => {
+      if (!f.visible) return;
+      const a = JSON.parse(JSON.stringify(base.find((x) => x.id === f.id) || { id: f.id, sons: [], reseaux: [] }));
+      ["nom", "role", "style", "vraiNom", "bio", "photo"].forEach((c) => { if (f[c]) a[c] = f[c]; });
+      if (f.reseaux && f.reseaux.length) a.reseaux = f.reseaux;
+      a.banniere = f.banniere || "";
+      a.nom = a.nom || f.id;
+      liste.push(a);
     });
+    base.forEach((a) => { if (!fiches.some((f) => f.id === a.id)) liste.push(JSON.parse(JSON.stringify(a))); });
+    liste.forEach((a) => {
+      a.sons = a.sons || [];
+      const deja = new Set(a.sons.map((s) => idYoutube(s.youtube)));
+      a.sons = a.sons.concat(titres.filter((t) => t.artiste === a.id && !deja.has(idYoutube(t.youtube)))
+        .map((t) => ({ titre: t.titre, date: t.date, youtube: t.youtube })));
+    });
+    C.artistes = liste;
   };
   const rendre = () => {
     const y = window.scrollY;
@@ -223,13 +238,15 @@
   let cache = null;
   try { cache = localStorage.getItem("rek13_titres"); } catch (e) {}
   if (cache) { try { appliquer(JSON.parse(cache)); rendre(); } catch (e) { cache = null; } }
+  if (!cache) { document.body.dataset.attente = "1"; rendre(); }
+  const finAttente = () => { if (document.body.dataset.attente) { delete document.body.dataset.attente; rendre(); } };
   fetch(CNX.script, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "public_site" }) })
     .then((r) => r.json())
     .then((j) => {
-      if (!j.ok) return;
+      if (!j.ok) return finAttente();
       const neuf = JSON.stringify({ titres: j.titres, artistes: j.artistes, contact: j.contact });
       try { localStorage.setItem("rek13_titres", neuf); } catch (e) {}
-      if (neuf !== cache) { appliquer(JSON.parse(neuf)); rendre(); }
+      if (neuf !== cache) { appliquer(JSON.parse(neuf)); delete document.body.dataset.attente; rendre(); } else finAttente();
     })
-    .catch(() => {});
+    .catch(finAttente);
 })();

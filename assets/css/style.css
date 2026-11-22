@@ -358,3 +358,6 @@ span.avatar.vide-av,span.vide-av{display:inline-grid!important;place-items:cente
 .visionneuse{position:fixed;inset:0;z-index:200;background:rgba(10,1,2,.92);display:grid;place-items:center;padding:24px;cursor:zoom-out}
 .visionneuse img{max-width:100%;max-height:100%;border-radius:var(--arrondi);box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .visionneuse button{position:absolute;top:16px;right:16px;width:48px;height:48px;border-radius:50%;border:2px solid var(--blanc);background:transparent;color:var(--blanc);font-size:20px;cursor:pointer}
+.v-liens{display:flex;gap:14px;flex-wrap:wrap}
+.masque{color:#ffe9a6;font-style:normal}
+.form-titre textarea{min-height:96px}

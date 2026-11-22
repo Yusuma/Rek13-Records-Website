@@ -9,7 +9,9 @@
   const main = $("#contenu");
   const page = document.body.dataset.page;
   const CFG = typeof REK13_CONNEXION !== "undefined" ? REK13_CONNEXION : {};
-  const ARTISTES = typeof REK13 !== "undefined" ? REK13.artistes : [];
+  const ARTISTES_SITE = typeof REK13 !== "undefined" ? REK13.artistes : [];
+  let ARTISTES = ARTISTES_SITE.slice(); // remplacée par la liste du Google Sheets dès qu'elle est chargée
+  const chargerArtistes = async () => { try { const l = (await api("artistes_liste")).artistes; if (l.length) ARTISTES = l.map((a) => Object.assign({}, a, { nom: a.nom || (ARTISTES_SITE.find((x) => x.id === a.id) || {}).nom || a.id })); } catch (e) {} return ARTISTES; };
   const ROLES = ["Patron", "Staff", "Artiste", "En attente"];
   const CLE_JETON = "rek13_session";
   const urlEspace = () => new URL("espace.html", location.href).href.split("#")[0].split("?")[0];
@@ -177,8 +179,9 @@
     ({ accueil: vueAccueil, membres: vueMembres, compte: vueCompte, titres: vueTitres, tableau: vueTableau, artistes: vueArtistes, label: vueLabel })[id](zone);
   }
 
-  function vueAccueil(zone) {
+  async function vueAccueil(zone) {
     const p = S.profil;
+    if (p.artiste) await chargerArtistes();
     const art = p.artiste && ARTISTES.find((a) => a.id === p.artiste);
     zone.innerHTML = `<h1 class="admin-titre">Salut ${esc(p.nom)}</h1>
       <p class="sous-titre">Tu es connecté en tant que <b>${esc(p.role)}</b>${art ? `, lié à la fiche de <b>${esc(art.nom)}</b>` : ""}.</p>
@@ -189,6 +192,8 @@
   const optsArt = (id) => `<option value="">— Aucune —</option>` + ARTISTES.map((a) => `<option value="${esc(a.id)}" ${a.id === id ? "selected" : ""}>${esc(a.nom)}</option>`).join("");
 
   async function vueMembres(zone) {
+    chargement(zone, "Membres");
+    await chargerArtistes();
     zone.innerHTML = `<h1 class="admin-titre">Membres</h1>
       <p class="sous-titre">Pré-enregistre les pseudos Discord, choisis les rôles et relie les artistes à leur fiche. Tout est aussi visible dans l'onglet « Membres » de ton Google Sheets.</p>
       <form class="panneau ajout" id="ajout">
@@ -452,6 +457,71 @@
     });
   }
 
+  /* ---------- Fiche artiste : créer / modifier / supprimer ---------- */
+  const VA = { liste: [] };
+  const slug = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  function formArtiste(a, zone) {
+    const p = S.profil, neuf = !a, artiste = p.role === "Artiste", patron = p.role === "Patron";
+    a = a || { nom: "", role: "Artiste", style: "", vraiNom: "", bio: "", reseaux: [], pct: 0.7, visible: true };
+    const fz = $("#ficheZone");
+    fz.innerHTML = `<form class="panneau form-titre" id="fArt">
+      <h3>${neuf ? "Nouvel artiste" : "Fiche de " + esc(a.nom)}</h3>
+      <div class="grille-form">
+        <label>Nom d'artiste<input id="aNom" required maxlength="60" value="${esc(a.nom)}" ${artiste ? "disabled" : ""}></label>
+        <label>Rôle<input id="aRole" maxlength="60" placeholder="Artiste, Producteur…" value="${esc(a.role)}" ${artiste ? "disabled" : ""}></label>
+        <label>Style<input id="aStyle" maxlength="60" placeholder="Rap, R&B, Pop…" value="${esc(a.style)}"></label>
+        <label>Vrai nom (personnage)<input id="aVrai" maxlength="60" value="${esc(a.vraiNom)}"></label>
+        ${neuf ? `<label>Identifiant de la page<input id="aId" maxlength="40" placeholder="auto" value=""><small id="aIdAide"></small></label>` : `<label>Identifiant de la page<input value="${esc(a.id)}" disabled><small>Ne change pas une fois créé.</small></label>`}
+        <label>% artiste<input id="aPct" type="number" min="0" max="100" step="0.1" value="${Math.round((Number(a.pct) || 0) * 1000) / 10}" ${patron ? "" : "disabled"}>${patron ? "" : "<small>Réservé aux patrons.</small>"}</label>
+        <label class="large">Bio<textarea id="aBio" rows="4" maxlength="1500" placeholder="Quelques phrases sur l'artiste, son parcours, son univers.">${esc(a.bio)}</textarea></label>
+        <label class="case"><input id="aVis" type="checkbox" ${a.visible !== false ? "checked" : ""} ${artiste ? "disabled" : ""}> Afficher sur le site</label>
+      </div>
+      <h4>Réseaux</h4>
+      <div id="aRes" class="tels"></div>
+      <button type="button" class="btn contour" id="aAjRes">+ Ajouter un lien</button>
+      <div class="actions-form">${!neuf && patron ? '<button type="button" class="btn contour danger" id="aSup">Supprimer l\'artiste</button>' : ""}<span class="espace"></span><button type="button" class="btn contour" id="aAnn">Annuler</button><button class="btn" id="aEnr">${neuf ? "Créer l'artiste" : "Enregistrer"}</button></div>
+    </form>`;
+    const lireRes = () => [...document.querySelectorAll("#aRes .tel")].map((r) => ({ nom: r.querySelector(".r-nom").value, lien: r.querySelector(".r-lien").value }));
+    const dessinerRes = (l) => {
+      $("#aRes").innerHTML = l.map((r, i) => `<div class="tel"><label>Réseau<input class="r-nom" maxlength="40" placeholder="Instagram" value="${esc(r.nom)}"></label>
+        <label>Lien<input class="r-lien" type="url" maxlength="300" placeholder="https://…" value="${esc(r.lien)}"></label>
+        <div class="t-actions"><button type="button" class="icone danger-i" data-i="${i}" aria-label="Retirer ce lien">✕</button></div></div>`).join("") || `<p class="note-petite" style="text-align:left;margin:0">Aucun lien pour l'instant.</p>`;
+      document.querySelectorAll("#aRes [data-i]").forEach((b) => (b.onclick = () => { const x = lireRes(); x.splice(+b.dataset.i, 1); dessinerRes(x); }));
+    };
+    dessinerRes((a.reseaux || []).map((r) => ({ nom: r.nom, lien: r.lien })));
+    $("#aAjRes").onclick = () => { const x = lireRes(); x.push({ nom: "", lien: "" }); dessinerRes(x); };
+    if (neuf) {
+      const aide = () => { const id = slug($("#aId").value || $("#aNom").value); $("#aIdAide").textContent = id ? "Adresse : artiste.html#" + id : ""; };
+      $("#aNom").oninput = aide; $("#aId").oninput = aide; aide();
+    }
+    fz.scrollIntoView({ behavior: "smooth", block: "start" });
+    (neuf ? $("#aNom") : $("#aBio")).focus({ preventScroll: true });
+    $("#aAnn").onclick = () => (fz.innerHTML = "");
+    if ($("#aSup")) $("#aSup").onclick = () => {
+      const box = $("#fArt .actions-form");
+      const supprimer = async (confirme) => {
+        try { await api("artiste_supprimer", { id: a.id, confirme }); toast("Artiste supprimé"); vueArtistes(zone); }
+        catch (e) {
+          if (e.message !== "TITRES_LIES") return toast(e.message);
+          box.innerHTML = `<span class="confirm">${esc(a.nom)} a des titres enregistrés. Ils resteront dans la compta, mais « à attribuer ». Supprimer quand même ?</span><button type="button" class="btn danger" id="oui2">Oui, supprimer</button><button type="button" class="btn contour" id="non2">Annuler</button>`;
+          $("#non2").onclick = () => formArtiste(a, zone);
+          $("#oui2").onclick = () => supprimer(true);
+        }
+      };
+      box.innerHTML = `<span class="confirm">Supprimer la fiche de ${esc(a.nom)} ? Sa page disparaîtra du site, avec sa photo et sa bannière.</span><button type="button" class="btn danger" id="oui">Oui, supprimer</button><button type="button" class="btn contour" id="non">Annuler</button>`;
+      $("#non").onclick = () => formArtiste(a, zone);
+      $("#oui").onclick = () => supprimer(false);
+    };
+    $("#fArt").onsubmit = async (e) => {
+      e.preventDefault(); $("#aEnr").disabled = true;
+      const d = { id: neuf ? "" : a.id, nom: $("#aNom").value, role: $("#aRole").value, style: $("#aStyle").value, vraiNom: $("#aVrai").value, bio: $("#aBio").value, reseaux: lireRes(), visible: $("#aVis").checked };
+      if (neuf) d.idSouhaite = $("#aId").value;
+      if (patron) d.pct = (+$("#aPct").value || 0) / 100;
+      try { const r = await api("artiste_enregistrer", { artiste: d }); toast(neuf ? "Artiste créé : il apparaît sur le site" : "Fiche enregistrée"); await chargerArtistes(); vueArtistes(zone); }
+      catch (err) { toast(err.message); $("#aEnr").disabled = false; }
+    };
+  }
+
   /* =====================================================================
      ARTISTES : photo (tuile + page) et bannière (haut de la page artiste)
      ===================================================================== */
@@ -461,16 +531,23 @@
     try { liste = (await api("artistes_liste")).artistes; } catch (e) { return echec(zone, "Artistes", e); }
     const p = S.profil;
     if (p.role === "Artiste") liste = liste.filter((a) => a.id === p.artiste);
-    const nomSite = (id) => { const a = ARTISTES.find((x) => x.id === id); return a ? a.nom : ""; };
-    zone.innerHTML = `<h1 class="admin-titre">${p.role === "Artiste" ? "Ma fiche" : "Artistes"}</h1>
-      <p class="sous-titre">La <b>photo</b> s'affiche sur la tuile de l'artiste et en haut de sa page ; la <b>bannière</b> sert de fond au haut de sa page. Les images sont rangées dans ton Google Drive.</p>
+    // Les champs encore vides dans le Sheets reprennent ceux de contenu.js
+    liste = liste.map((a) => { const c = ARTISTES_SITE.find((x) => x.id === a.id) || {}; const o = Object.assign({}, a);
+      ["nom", "role", "style", "vraiNom", "bio"].forEach((k) => { if (!o[k] && c[k] && c[k] !== "À compléter.") o[k] = c[k]; });
+      if (!(o.reseaux || []).length && (c.reseaux || []).length) o.reseaux = c.reseaux; return o; });
+    VA.liste = liste;
+    const nomSite = (id) => { const a = ARTISTES_SITE.find((x) => x.id === id); return a ? a.nom : ""; };
+    zone.innerHTML = `<div class="titre-ligne"><div><h1 class="admin-titre">${p.role === "Artiste" ? "Ma fiche" : "Artistes"}</h1>
+      <p class="sous-titre">Les fiches s'affichent dans l'onglet Artistes du site. La <b>photo</b> va sur la tuile et en haut de la page de l'artiste ; la <b>bannière</b> sert de fond au haut de sa page.</p></div>
+      ${p.role !== "Artiste" ? '<button class="btn" id="nouvelArtiste">+ Nouvel artiste</button>' : ""}</div>
+      <div id="ficheZone"></div>
       ${!liste.length ? `<div class="vide">${p.role === "Artiste" ? "Ton compte n'est pas encore relié à une fiche d'artiste. Demande à un patron de le faire dans « Membres »." : "Aucun artiste dans l'onglet « Artistes » du Google Sheets."}</div>` : ""}
       <div class="visuels">${liste.map((a) => `<article class="visuel" data-id="${esc(a.id)}">
         <div class="v-banniere" ${a.banniere ? `style="background-image:url('${esc(a.banniere)}')"` : ""}>${a.banniere ? "" : "<span>Pas de bannière</span>"}</div>
         <div class="v-corps">
           <div class="v-photo">${a.photo ? `<img src="${esc(a.photo)}" alt="" referrerpolicy="no-referrer">` : `<span>${esc((a.nom || "?")[0].toUpperCase())}</span>`}</div>
-          <div class="v-infos"><b>${esc(a.nom || nomSite(a.id))}</b><span>${esc(a.id)}</span>
-            <a class="btn-lien" href="artiste.html#${encodeURIComponent(a.id)}" target="_blank" rel="noopener">Voir sa page</a></div>
+          <div class="v-infos"><b>${esc(a.nom || nomSite(a.id))}</b><span>${esc([a.role, a.style].filter(Boolean).join(" · ") || a.id)}${a.visible === false ? ' · <em class="masque">masqué du site</em>' : ""}</span>
+            <span class="v-liens"><button type="button" class="btn-lien v-fiche">Modifier la fiche</button><a class="btn-lien" href="artiste.html#${encodeURIComponent(a.id)}" target="_blank" rel="noopener">Voir sa page</a></span></div>
         </div>
         <div class="v-actions">
           <button type="button" class="btn contour v-photo-btn">${a.photo ? "Changer la photo" : "Ajouter une photo"}</button>
@@ -479,8 +556,10 @@
           ${a.banniere ? '<button type="button" class="btn-lien v-ban-sup">Retirer la bannière</button>' : ""}
         </div></article>`).join("")}</div>
       <p class="note-petite" style="text-align:left;margin-top:16px">Conseils : photo en portrait (le haut du corps), bannière en paysage large. Les images sont réduites automatiquement avant l'envoi. Une image remplacée est mise à la corbeille du Drive. Sur le site public, la mise à jour peut prendre quelques secondes.</p>`;
+    if ($("#nouvelArtiste")) $("#nouvelArtiste").onclick = () => formArtiste(null, zone);
     document.querySelectorAll(".visuel").forEach((el) => {
       const id = el.dataset.id;
+      el.querySelector(".v-fiche").onclick = () => formArtiste(VA.liste.find((x) => x.id === id), zone);
       const fin = (m) => () => { toast(m); vueArtistes(zone); };
       el.querySelector(".v-photo-btn").onclick = (ev) => envoyerImage(ev.currentTarget, { cible: "photo", artiste: id }, { max: 1000 }, fin("Photo mise à jour"));
       el.querySelector(".v-ban-btn").onclick = (ev) => envoyerImage(ev.currentTarget, { cible: "banniere", artiste: id }, { max: 1800 }, fin("Bannière mise à jour"));

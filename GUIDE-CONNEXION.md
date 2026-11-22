@@ -90,6 +90,15 @@ Si les étapes 1 à 9 sont déjà faites :
 - **Label & contact** (patrons) : contacts et numéros, texte d'introduction, ligne directe, et jusqu'à 3 captures pour montrer où est le studio.
 - Tant que rien n'est enregistré dans ce module, la page Contact garde les numéros de `contenu.js`.
 
+## Mise à jour : ajouter des artistes
+1. Envoie les nouveaux fichiers du site sur GitHub.
+2. Colle le nouveau `google/Code.gs` dans Apps Script (remets tes 2 valeurs Discord), Ctrl+S.
+3. Relance **installer** : il ajoute les colonnes Rôle, Style, Vrai nom, Bio, Réseaux et Visible sur le site à l'onglet Artistes.
+4. Publie une nouvelle version (voir « Au quotidien »).
+
+- **Artistes** (back-office) : « + Nouvel artiste » et « Modifier la fiche ». Patron : tout, dont le % et la suppression. Staff : créer et modifier. Artiste : style, vrai nom, bio et réseaux de sa fiche.
+- La liste du site vient de l'onglet Artistes du Sheets. Une case vide garde le texte de `contenu.js`. « Visible sur le site : Non » cache l'artiste.
+
 ## Dépannage
 | Ce que tu vois | Solution |
 |---|---|
