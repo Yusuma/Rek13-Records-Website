@@ -361,3 +361,16 @@ span.avatar.vide-av,span.vide-av{display:inline-grid!important;place-items:cente
 .v-liens{display:flex;gap:14px;flex-wrap:wrap}
 .masque{color:#ffe9a6;font-style:normal}
 .form-titre textarea{min-height:96px}
+
+/* ---------- Featurings ---------- */
+.participants{display:grid;gap:10px}
+.participant{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.7fr) minmax(90px,auto) 44px;gap:10px;align-items:end}
+.participant.principal{grid-template-columns:minmax(0,1.4fr) minmax(0,.7fr) minmax(90px,auto) 44px}
+.part-calc{min-height:46px;display:flex;align-items:center;color:var(--gris);font-variant-numeric:tabular-nums;white-space:nowrap}
+#feats{display:grid;gap:10px}
+#ajFeat{justify-self:start}
+#ajFeat:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.total-pct{color:var(--gris);font-size:14px}
+.credits{display:block;color:var(--gris);font-size:13px;font-weight:400;margin-top:2px}
+.son .feat{color:var(--gris);font-size:14px;margin-top:2px}
+@media (max-width:600px){.participant,.participant.principal{grid-template-columns:1fr 1fr}.part-calc{min-height:0}}

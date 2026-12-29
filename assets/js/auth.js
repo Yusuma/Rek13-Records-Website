@@ -280,6 +280,8 @@
   const pct = (v) => (v === null || v === undefined || v === "") ? "–" : Math.round(v * 1000) / 10 + "\u202f%";
   const dateCourte = (d) => d ? new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "–";
   const somme = (l, k) => l.reduce((t, x) => t + (Number(x[k]) || 0), 0);
+  // « Jaze feat. Nova Léa & Kilo »
+  const credits = (noms) => { const l = (noms || []).filter(Boolean); if (l.length < 2) return l[0] || ""; const f = l.slice(1); return l[0] + " feat. " + (f.length > 1 ? f.slice(0, -1).join(", ") + " & " + f.at(-1) : f[0]); };
   const idYt = (u) => { const m = String(u || "").match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/); return m ? m[1] : ""; };
   const chargement = (zone, titre) => { zone.innerHTML = `<h1 class="admin-titre">${esc(titre)}</h1><div class="vide">Chargement…</div>`; };
   const echec = (zone, titre, e) => { zone.innerHTML = `<h1 class="admin-titre">${esc(titre)}</h1><div class="vide">${esc(e.message)}</div>`; };
@@ -300,13 +302,18 @@
       zone.innerHTML = `<h1 class="admin-titre">${esc(d.artiste.nom)}</h1>
         <p class="sous-titre">Ton contrat : ${pct(d.artiste.pct)} pour toi, ${pct(1 - d.artiste.pct)} pour le label.</p>
         ${kpis([["Ta part au total", argent(somme(t, "partArtiste")), "fort"], ["Valeur générée", argent(somme(t, "valeur"))], ["Achats", nf.format(somme(t, "achats"))], ["Titres", t.length]])}
-        ${t.length ? `<div class="scroll"><table class="tab stack"><thead><tr><th>Titre</th><th>Sortie</th><th class="n">Achats</th><th class="n">Valeur</th><th class="n">% artiste</th><th class="n">Ta part</th><th class="n">Part label</th></tr></thead><tbody>
-          ${t.map((x) => `<tr><td><b>${esc(x.titre)}</b></td><td>${dateCourte(x.date)}</td><td class="n">${nf.format(x.achats)}</td><td class="n">${argent(x.valeur)}</td><td class="n">${pct(x.pct)}</td><td class="n">${argent(x.partArtiste)}</td><td class="n">${argent(x.partLabel)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="vide">Pas encore de titre à ton nom.</div>`}`;
+        ${t.length ? `<div class="scroll"><table class="tab stack"><thead><tr><th>Titre</th><th>Rôle</th><th>Sortie</th><th class="n">Achats</th><th class="n">Valeur</th><th class="n">Ton %</th><th class="n">Ta part</th><th class="n">Part label</th></tr></thead><tbody>
+          ${t.map((x) => `<tr><td><b>${esc(x.titre)}</b>${(x.credits || []).length > 1 ? `<small class="credits">${esc(credits(x.credits))}</small>` : ""}</td><td>${x.role === "Featuring" ? '<span class="badge">Featuring</span>' : "Principal"}</td><td>${dateCourte(x.date)}</td><td class="n">${nf.format(x.achats)}</td><td class="n">${argent(x.valeur)}</td><td class="n">${pct(x.pct)}</td><td class="n">${argent(x.partArtiste)}</td><td class="n">${argent(x.partLabel)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="vide">Pas encore de titre à ton nom.</div>`}`;
       return;
     }
     const t = d.titres, nonRep = t.filter((x) => x.partArtiste === null);
     const A = somme(t, "partArtiste"), L = somme(t, "partLabel"), U = somme(nonRep, "valeur");
-    const lignes = d.artistes.map((a) => { const s = t.filter((x) => x.artiste === a.id); return { a, n: s.length, achats: somme(s, "achats"), v: somme(s, "valeur"), pa: somme(s, "partArtiste"), pl: somme(s, "partLabel") }; });
+    // Un artiste compte chaque titre où il apparaît (principal ou featuring) ; sa part = la somme de SES parts
+    const lignes = d.artistes.map((a) => {
+      const s = t.filter((x) => (x.participants || []).some((p) => p.id === a.id));
+      const mien = (x) => x.participants.find((p) => p.id === a.id);
+      return { a, n: s.length, feats: s.filter((x) => !mien(x).principal).length, achats: somme(s, "achats"), v: somme(s, "valeur"), pa: s.reduce((tot, x) => tot + (mien(x).part || 0), 0) };
+    });
     const max = Math.max(1, ...lignes.map((l) => l.v));
     zone.innerHTML = `<h1 class="admin-titre">Tableau de bord</h1>
       <p class="sous-titre">Valeur d'un titre = achats × ${argent(d.reglages.prix)}, partagée selon le contrat de l'artiste.</p>
@@ -315,10 +322,10 @@
       <div class="legende-partage"><span><i class="p-art"></i>Artistes</span><span><i class="p-lab"></i>Label</span>${U ? '<span><i class="p-non"></i>Sans artiste</span>' : ""}</div>
       ${nonRep.length ? `<p class="alerte" style="margin:18px 0 0;max-width:none">${nonRep.length} titre${nonRep.length > 1 ? "s" : ""} sans artiste : ${nonRep.map((x) => esc(x.titre)).join(", ")}. Attribue-les dans <a href="#titres">Titres & sons</a> pour calculer les parts.</p>` : ""}
       <h2 class="admin-sous">Par artiste</h2>
-      <div class="scroll"><table class="tab stack"><thead><tr><th>Artiste</th><th class="n">% artiste</th><th class="n">Titres</th><th class="n">Achats</th><th class="n">Valeur</th><th></th><th class="n">Part artiste</th><th class="n">Part label</th></tr></thead><tbody>
-        ${lignes.map((l) => `<tr><td><b>${esc(l.a.nom)}</b></td><td class="n">${pct(l.a.pct)}</td><td class="n">${l.n}</td><td class="n">${nf.format(l.achats)}</td><td class="n">${argent(l.v)}</td><td class="mini-cel"><span class="mini"><i style="width:${l.v / max * 100}%"></i></span></td><td class="n">${argent(l.pa)}</td><td class="n">${argent(l.pl)}</td></tr>`).join("")}
-      </tbody><tfoot><tr><td>Total</td><td></td><td class="n">${t.length}</td><td class="n">${nf.format(somme(t, "achats"))}</td><td class="n">${argent(somme(t, "valeur"))}</td><td></td><td class="n">${argent(A)}</td><td class="n">${argent(L)}</td></tr></tfoot></table></div>
-      <p class="note-petite" style="text-align:left;margin-top:14px">Les % se modifient dans l'onglet « Artistes » de ton Google Sheets. Chaque titre garde le % en vigueur quand il a été saisi.</p>`;
+      <div class="scroll"><table class="tab stack"><thead><tr><th>Artiste</th><th class="n">% contrat</th><th class="n">Titres</th><th class="n">Dont feat.</th><th class="n">Valeur des titres</th><th></th><th class="n">Sa part</th></tr></thead><tbody>
+        ${lignes.map((l) => `<tr><td><b>${esc(l.a.nom)}</b></td><td class="n">${pct(l.a.pct)}</td><td class="n">${l.n}</td><td class="n">${l.feats || "–"}</td><td class="n">${argent(l.v)}</td><td class="mini-cel"><span class="mini"><i style="width:${l.v / max * 100}%"></i></span></td><td class="n">${argent(l.pa)}</td></tr>`).join("")}
+      </tbody><tfoot><tr><td>Total label</td><td></td><td class="n">${t.length}</td><td></td><td class="n">${argent(somme(t, "valeur"))}</td><td></td><td class="n">${argent(A)}</td></tr></tfoot></table></div>
+      <p class="note-petite" style="text-align:left;margin-top:14px">Un titre en featuring compte pour chacun de ses artistes : la colonne « Valeur des titres » peut donc dépasser le total. « Sa part » ne compte que ce qui revient à l'artiste. Chaque titre garde les % en vigueur quand il a été saisi.</p>`;
   }
 
   /* =====================================================================
@@ -348,8 +355,8 @@
     const l = TS.titres.filter((t) => (!q || t.titre.toLowerCase().includes(q)) && (!TS.artiste || (TS.artiste === "__aucun" ? !t.artisteNom : t.artiste === TS.artiste)))
       .sort((a, b) => String(b.date).localeCompare(String(a.date)) || a.titre.localeCompare(b.titre, "fr"));
     if (!TS.titres.length) { $("#liste").innerHTML = `<div class="vide">Aucun titre pour l'instant : ajoute le premier avec « Nouveau titre ».</div>`; return; }
-    $("#liste").innerHTML = `<div class="scroll"><table class="tab stack"><thead><tr><th>Titre</th><th>Artiste</th><th>Sortie</th><th>Site</th><th class="n">Achats</th><th class="n">Valeur</th><th class="n">Part artiste</th><th class="n">Part label</th><th></th></tr></thead><tbody>
-      ${l.map((t) => `<tr><td><b>${esc(t.titre)}</b></td><td>${t.artisteNom ? esc(t.artisteNom) : '<span class="badge attente-b">À attribuer</span>'}</td><td>${dateCourte(t.date)}</td>
+    $("#liste").innerHTML = `<div class="scroll"><table class="tab stack"><thead><tr><th>Titre</th><th>Artiste</th><th>Sortie</th><th>Site</th><th class="n">Achats</th><th class="n">Valeur</th><th class="n">Part artistes</th><th class="n">Part label</th><th></th></tr></thead><tbody>
+      ${l.map((t) => `<tr><td><b>${esc(t.titre)}</b></td><td>${t.artisteNom ? esc(credits((t.participants || []).map((p) => p.nom)) || t.artisteNom) : '<span class="badge attente-b">À attribuer</span>'}</td><td>${dateCourte(t.date)}</td>
         <td>${t.enLigne && idYt(t.youtube) && t.artisteNom ? '<span class="badge ok-b">En ligne</span>' : t.enLigne ? '<span class="badge attente-b" title="Il manque le lien YouTube ou l\'artiste">Incomplet</span>' : '<span class="badge">Masqué</span>'}</td>
         <td class="n">${nf.format(t.achats)}</td><td class="n">${argent(t.valeur)}</td><td class="n">${argent(t.partArtiste)}</td><td class="n">${argent(t.partLabel)}</td>
         <td class="n"><button class="btn-lien" data-id="${esc(t.id)}">Modifier</button></td></tr>`).join("") || `<tr><td colspan="9">Aucun titre ne correspond.</td></tr>`}
@@ -360,36 +367,66 @@
     const patron = S.profil.role === "Patron";
     const neuf = !t;
     const pctDe = (id) => { const a = TS.artistes.find((x) => x.id === id); return a && a.pct !== undefined ? a.pct : 0; };
-    t = t || { titre: "", artiste: "", date: new Date().toISOString().slice(0, 10), youtube: "", enLigne: true, achats: 0, prix: TS.reglages.prix, pct: null };
+    const nomDe = (id) => { const a = TS.artistes.find((x) => x.id === id); return a ? a.nom : id; };
+    t = t || { titre: "", artiste: "", date: new Date().toISOString().slice(0, 10), youtube: "", enLigne: true, achats: 0, prix: TS.reglages.prix, pct: null, participants: [] };
     const p0 = t.pct !== null && t.pct !== undefined ? t.pct : pctDe(t.artiste);
+    const feats0 = (t.participants || []).filter((p) => !p.principal).map((p) => ({ artiste: p.id, pct: p.pct }));
+    const enPct = (v) => Math.round((Number(v) || 0) * 1000) / 10;
+    const optsArtistes = (choisi, vide) => `<option value="">${vide}</option>` + TS.artistes.map((a) => `<option value="${esc(a.id)}" ${a.id === choisi ? "selected" : ""}>${esc(a.nom)}</option>`).join("");
     const fz = $("#formZone");
     fz.innerHTML = `<form class="panneau form-titre" id="fTitre">
       <h3>${neuf ? "Nouveau titre" : "Modifier « " + esc(t.titre) + " »"}</h3>
       <div class="grille-form">
         <label>Titre<input id="tTitre" required maxlength="120" value="${esc(t.titre)}"></label>
-        <label>Artiste<select id="tArt"><option value="">— À attribuer —</option>${TS.artistes.map((a) => `<option value="${esc(a.id)}" ${a.id === t.artiste ? "selected" : ""}>${esc(a.nom)}</option>`).join("")}</select></label>
         <label>Date de sortie<input id="tDate" type="date" value="${esc(t.date)}"></label>
+        <label class="case"><input id="tLigne" type="checkbox" ${t.enLigne ? "checked" : ""}> Afficher sur le site</label>
         <label class="large">Lien YouTube<input id="tYt" type="url" placeholder="https://www.youtube.com/watch?v=…" value="${esc(t.youtube)}"><small id="ytEtat"></small></label>
-        <label class="case"><input id="tLigne" type="checkbox" ${t.enLigne ? "checked" : ""}> Afficher sur la page de l'artiste</label>
       </div>
+      <h4>Artistes du morceau${patron ? "" : " <small>(les % sont fixés par les patrons)</small>"}</h4>
+      <div class="participants">
+        <div class="participant principal"><label>Artiste principal<select id="tArt">${optsArtistes(t.artiste, "— À attribuer —")}</select></label>
+          <label>% sur le titre<input id="tPct" type="number" min="0" max="100" step="0.1" value="${enPct(p0)}" ${patron ? "" : "disabled"}></label><span class="part-calc" id="partPrincipal"></span></div>
+        <div id="feats"></div>
+      </div>
+      <button type="button" class="btn contour" id="ajFeat">+ Ajouter un featuring</button>
       <h4>Compta${patron ? "" : " <small>(réservé aux patrons)</small>"}</h4>
       <div class="grille-form">
         <label>Nombre d'achats<input id="tAch" type="number" min="0" step="1" value="${esc(t.achats)}" ${patron ? "" : "disabled"}></label>
         <label>Valeur d'un achat<input id="tPrix" type="number" min="0" step="1" value="${esc(t.prix)}" ${patron ? "" : "disabled"}></label>
-        <label>% artiste pour ce titre<input id="tPct" type="number" min="0" max="100" step="0.1" value="${Math.round(p0 * 1000) / 10}" ${patron ? "" : "disabled"}></label>
       </div>
       <div class="calcul" id="tCalc"></div>
       <div class="actions-form">${!neuf && patron ? '<button type="button" class="btn contour danger" id="tSup">Supprimer</button>' : ""}<span class="espace"></span><button type="button" class="btn contour" id="tAnn">Annuler</button><button class="btn" id="tEnr">Enregistrer</button></div>
     </form>`;
+    const lireFeats = () => [...document.querySelectorAll("#feats .participant")].map((r) => ({ artiste: r.querySelector(".f-art").value, pct: (+r.querySelector(".f-pct").value || 0) / 100 }));
+    const dessinerFeats = (l) => {
+      $("#feats").innerHTML = l.map((f, i) => `<div class="participant"><label>Featuring ${i + 1}<select class="f-art">${optsArtistes(f.artiste, "— Choisir un artiste —")}</select></label>
+        <label>% sur le titre<input class="f-pct" type="number" min="0" max="100" step="0.1" value="${enPct(f.pct)}" ${patron ? "" : "disabled"}></label>
+        <span class="part-calc"></span><button type="button" class="icone danger-i" data-i="${i}" aria-label="Retirer ce featuring">✕</button></div>`).join("");
+      document.querySelectorAll("#feats [data-i]").forEach((b) => (b.onclick = () => { const x = lireFeats(); x.splice(+b.dataset.i, 1); dessinerFeats(x); calc(); }));
+      document.querySelectorAll("#feats select, #feats input").forEach((el) => (el.oninput = calc));
+    };
     const calc = () => {
-      const v = (+$("#tAch").value || 0) * (+$("#tPrix").value || 0), p = (+$("#tPct").value || 0) / 100;
-      $("#tCalc").innerHTML = $("#tArt").value ? `Valeur <b>${argent(v)}</b> → artiste <b>${argent(v * p)}</b> · label <b>${argent(v - v * p)}</b>` : `Valeur <b>${argent(v)}</b> · choisis un artiste pour calculer les parts`;
+      const v = (+$("#tAch").value || 0) * (+$("#tPrix").value || 0);
+      const principal = $("#tArt").value, pp = (+$("#tPct").value || 0) / 100, feats = lireFeats();
+      const total = (principal ? pp : 0) + feats.reduce((s, f) => s + f.pct, 0);
+      $("#partPrincipal").textContent = principal ? "→ " + argent(v * pp) : "";
+      document.querySelectorAll("#feats .participant").forEach((r, i) => (r.querySelector(".part-calc").textContent = "→ " + argent(v * feats[i].pct)));
+      const ids = [principal, ...feats.map((f) => f.artiste)].filter(Boolean);
+      const doublon = ids.length !== new Set(ids).size;
+      const lignes = principal ? [[nomDe(principal), v * pp], ...feats.filter((f) => f.artiste).map((f) => [nomDe(f.artiste), v * f.pct])] : [];
+      $("#tCalc").innerHTML = !principal ? `Valeur <b>${argent(v)}</b> · choisis l'artiste principal pour calculer les parts`
+        : `Valeur <b>${argent(v)}</b> → ${lignes.map(([n, x]) => `${esc(n)} <b>${argent(x)}</b>`).join(" · ")} · label <b>${argent(v - v * total)}</b> <span class="total-pct ${total > 1.00001 ? "ko-t" : ""}">(artistes : ${enPct(total)} %, label : ${enPct(1 - total)} %)</span>`
+          + (total > 1.00001 ? `<br><span class="ko-t">Le total des % des artistes dépasse 100 %.</span>` : "")
+          + (doublon ? `<br><span class="ko-t">Un même artiste apparaît deux fois.</span>` : "");
+      $("#ajFeat").disabled = !principal;
       const id = idYt($("#tYt").value);
       $("#ytEtat").textContent = $("#tYt").value ? (id ? "Lien YouTube reconnu ✓" : "Ce lien n'est pas reconnu comme une vidéo YouTube") : "";
       $("#ytEtat").className = id ? "ok-t" : "ko-t";
     };
-    $("#tArt").onchange = () => { $("#tPct").value = Math.round(pctDe($("#tArt").value) * 1000) / 10; calc(); };
+    dessinerFeats(feats0);
+    $("#tArt").onchange = () => { $("#tPct").value = enPct(pctDe($("#tArt").value)); calc(); };
     ["tAch", "tPrix", "tPct", "tYt"].forEach((i) => ($("#" + i).oninput = calc));
+    $("#ajFeat").onclick = () => { const x = lireFeats(); x.push({ artiste: "", pct: 0 }); dessinerFeats(x); calc(); document.querySelector("#feats .participant:last-child .f-art").focus(); };
     calc();
     fz.scrollIntoView({ behavior: "smooth", block: "start" });
     $("#tTitre").focus({ preventScroll: true });
@@ -403,7 +440,7 @@
     $("#fTitre").onsubmit = async (e) => {
       e.preventDefault();
       $("#tEnr").disabled = true;
-      const donnees = { id: neuf ? "" : t.id, titre: $("#tTitre").value, artiste: $("#tArt").value, date: $("#tDate").value, youtube: $("#tYt").value.trim(), enLigne: $("#tLigne").checked };
+      const donnees = { id: neuf ? "" : t.id, titre: $("#tTitre").value, artiste: $("#tArt").value, date: $("#tDate").value, youtube: $("#tYt").value.trim(), enLigne: $("#tLigne").checked, feats: lireFeats() };
       if (patron) Object.assign(donnees, { achats: $("#tAch").value, prix: $("#tPrix").value, pct: $("#tPct").value === "" ? "" : +$("#tPct").value / 100 });
       try { await api("titre_enregistrer", { titre: donnees }); toast(neuf ? "Titre ajouté" : "Titre mis à jour"); vueTitres($("#zone")); }
       catch (err) { toast(err.message); $("#tEnr").disabled = false; }

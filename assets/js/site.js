@@ -38,9 +38,13 @@
   };
   const artiste = (id) => C.artistes.find((a) => a.id === id);
   const lienArtiste = (id) => `artiste.html#${encodeURIComponent(id)}`;
-  const tousLesSons = () => C.artistes.flatMap((a) => (a.sons || []).map((s) => ({ ...s, artiste: a })))
+  // Un son en featuring est sur la page de chaque artiste, mais une seule fois dans les dernières sorties (chez l'artiste principal)
+  const tousLesSons = () => C.artistes.flatMap((a) => (a.sons || []).filter((s) => s.principal !== false).map((s) => ({ ...s, artiste: a })))
     .filter((s) => idYoutube(s.youtube))
+    .filter((s, i, l) => l.findIndex((x) => idYoutube(x.youtube) === idYoutube(s.youtube)) === i)
     .sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")));
+  // « Jaze feat. Nova Léa & Kilo »
+  const credits = (noms) => { const l = (noms || []).filter(Boolean); if (l.length < 2) return ""; const f = l.slice(1); return l[0] + " feat. " + (f.length > 1 ? f.slice(0, -1).join(", ") + " & " + f.at(-1) : f[0]); };
 
   /* ---------- En-tête et pied de page (communs) ---------- */
   const liens = [["index.html", "Accueil", "accueil"], ["label.html", "Le label", "label"], ["artistes.html", "Artistes", "artistes"], ["actus.html", "Actus", "actus"], ["contact.html", "Contact", "contact"]];
@@ -83,7 +87,7 @@
     <div class="photo">${visuel(a.photo, a.nom)}</div>
     <div class="infos"><div class="nom">${esc(a.nom)}</div><div class="role">${esc([a.role, a.style].filter(Boolean).join(" · "))}</div></div></a>`;
   const carteSon = (s, avecArtiste) => `<article class="son">${lecteur(s.youtube, s.titre)}
-    <h3>${esc(s.titre)}</h3><div class="date">${avecArtiste ? `<a href="${lienArtiste(s.artiste.id)}">${esc(s.artiste.nom)}</a>${s.date ? " · " : ""}` : ""}${dateFr(s.date, true)}</div></article>`;
+    <h3>${esc(s.titre)}</h3>${s.credits ? `<div class="feat">${esc(s.credits)}</div>` : ""}<div class="date">${avecArtiste ? `<a href="${lienArtiste(s.artiste.id)}">${esc(s.artiste.nom)}</a>${s.date ? " · " : ""}` : ""}${dateFr(s.date, true)}</div></article>`;
   const blocActu = (a) => {
     const art = a.artiste && artiste(a.artiste);
     return `<article class="actu"><div class="quand">${dateFr(a.date, true)}</div><div>
@@ -224,8 +228,9 @@
     liste.forEach((a) => {
       a.sons = a.sons || [];
       const deja = new Set(a.sons.map((s) => idYoutube(s.youtube)));
-      a.sons = a.sons.concat(titres.filter((t) => t.artiste === a.id && !deja.has(idYoutube(t.youtube)))
-        .map((t) => ({ titre: t.titre, date: t.date, youtube: t.youtube })));
+      a.sons = a.sons.concat(titres.filter((t) => (t.artiste === a.id || (t.feats || []).some((f) => f.id === a.id)) && !deja.has(idYoutube(t.youtube)))
+        .map((t) => ({ titre: t.titre, date: t.date, youtube: t.youtube, principal: t.artiste === a.id,
+          credits: credits([t.artisteNom || (liste.find((x) => x.id === t.artiste) || {}).nom, ...(t.feats || []).map((f) => (liste.find((x) => x.id === f.id) || {}).nom || f.nom)]) })));
     });
     C.artistes = liste;
   };
