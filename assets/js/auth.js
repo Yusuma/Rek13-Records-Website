@@ -338,14 +338,15 @@
       const [l, a] = await Promise.all([api("titres_liste"), api("artistes_liste")]);
       TS.titres = l.titres; TS.artistes = a.artistes; TS.reglages = l.reglages; DEVISE = l.reglages.devise || "";
       // Le script Google à jour renvoie les participants (artiste principal + featurings) de chaque titre
-      TS.scriptAJour = !TS.titres.length || TS.titres.every((t) => Array.isArray(t.participants));
+      TS.version = l.version || "";
+      TS.scriptAJour = !!TS.version || !TS.titres.length || TS.titres.every((t) => Array.isArray(t.participants));
     } catch (e) { return echec(zone, "Titres & sons", e); }
     const patron = S.profil.role === "Patron";
     zone.innerHTML = `<div class="titre-ligne"><div><h1 class="admin-titre">Titres & sons</h1>
         <p class="sous-titre">Un titre « en ligne » avec un lien YouTube apparaît sur la page de l'artiste.${patron ? "" : " Les chiffres sont gérés par les patrons."}</p></div>
         <button class="btn" id="nouveau">+ Nouveau titre</button></div>
       <div class="outils"><input id="cherche" type="search" placeholder="Chercher un titre" value="${esc(TS.filtre)}"><select id="filtreArt"><option value="">Tous les artistes</option><option value="__aucun">Sans artiste</option>${TS.artistes.map((a) => `<option value="${esc(a.id)}">${esc(a.nom)}</option>`).join("")}</select></div>
-      ${TS.scriptAJour ? "" : `<p class="alerte" style="max-width:none;margin:0 0 16px">Le script Google publié n'est pas à jour : les <b>featurings ne sont pas enregistrés</b> et les parts ne comptent que l'artiste principal. Colle le nouveau <code>Code.gs</code> dans Apps Script, relance <b>installer</b>, puis <b>Déployer → Gérer les déploiements → ✏️ → Nouvelle version</b>. Ensuite, rouvre chaque titre concerné et ajoute ses featurings.</p>`}
+      ${TS.scriptAJour ? "" : `<p class="alerte" style="max-width:none;margin:0 0 16px">Le script Google publié n'est pas à jour : les <b>featurings ne sont pas enregistrés</b> et les parts ne comptent que l'artiste principal. Colle le nouveau <code>Code.gs</code> dans Apps Script, relance <b>installer</b>, puis <b>Déployer → Gérer les déploiements → ✏️ → Nouvelle version</b>. Ensuite, rouvre chaque titre concerné et ajoute ses featurings.<br><small>Pour vérifier : ouvre l'URL <code>/exec</code> de ton script dans le navigateur. Elle doit afficher <code>"version":"2026-12-29 · featurings"</code> (ou plus récent). Script actuellement utilisé par le site : ${TS.version ? esc(TS.version) : "ancienne version, sans numéro"}.</small></p>`}
       <div id="formZone"></div><div id="liste"></div>`;
     $("#filtreArt").value = TS.artiste;
     $("#nouveau").onclick = () => formTitre(null);

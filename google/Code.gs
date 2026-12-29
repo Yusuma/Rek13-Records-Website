@@ -15,6 +15,9 @@ const DISCORD_CLIENT_SECRET = "";  // Discord Developer Portal → ton applicati
    Rien à modifier en dessous de cette ligne.
    --------------------------------------------------------------------- */
 
+// Numéro de version : visible en ouvrant l'URL /exec dans le navigateur, et dans le back-office
+const VERSION_SCRIPT = "2026-12-29 · featurings";
+
 const ONGLET_MEMBRES = "Membres";
 const COLONNES_MEMBRES = ["Pseudo Discord", "Nom affiché", "Rôle", "Fiche artiste", "ID Discord (auto)", "Avatar (auto)", "Dernière connexion (auto)", "Ajouté le (auto)", "Photo perso (auto)"];
 const C = { pseudo: 0, nom: 1, role: 2, artiste: 3, id: 4, avatar: 5, vu: 6, ajoute: 7, photo: 8 };
@@ -56,7 +59,7 @@ function installer() {
    2) POINT D'ENTRÉE DU SITE
    ===================================================================== */
 function doGet() {
-  return json({ ok: true, message: "API Rek13 Records en ligne" });
+  return json({ ok: true, message: "API Rek13 Records en ligne", version: VERSION_SCRIPT });
 }
 
 function doPost(e) {
@@ -462,7 +465,7 @@ function artistes_liste(req) {
 
 function titres_liste(req) {
   membreConnecte(req, ["Patron", "Staff"]);
-  return { ok: true, titres: lireTitres(feuilleTitres()).map(sansLigne), reglages: lireReglages() };
+  return { ok: true, titres: lireTitres(feuilleTitres()).map(sansLigne), reglages: lireReglages(), version: VERSION_SCRIPT };
 }
 
 function titre_enregistrer(req) {
