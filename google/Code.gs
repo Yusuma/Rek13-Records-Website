@@ -281,8 +281,9 @@ const ONGLET_ARTISTES = "Artistes";
 const COLONNES_ARTISTES = ["ID fiche", "Nom", "% artiste", "Notes", "Photo (auto)", "Bannière (auto)", "Rôle", "Style", "Vrai nom", "Bio", "Réseaux", "Visible sur le site"];
 const A = { id: 0, nom: 1, pct: 2, notes: 3, photo: 4, banniere: 5, role: 6, style: 7, vraiNom: 8, bio: 9, reseaux: 10, visible: 11 };
 const ONGLET_TITRES = "Titres";
-const COLONNES_TITRES = ["ID (auto)", "Titre", "Artiste (ID fiche)", "Date de sortie", "Lien YouTube", "En ligne", "Achats", "Valeur d'un achat", "% artiste", "Valeur totale", "Part artiste", "Part label", "Ajouté le (auto)"];
-const T = { id: 0, titre: 1, artiste: 2, date: 3, youtube: 4, enLigne: 5, achats: 6, prix: 7, pct: 8, valeur: 9, partArt: 10, partLab: 11, ajoute: 12 };
+const COLONNES_TITRES = ["ID (auto)", "Titre", "Artiste (ID fiche)", "Date de sortie", "Lien YouTube", "En ligne", "Achats", "Valeur d'un achat", "% artiste", "Valeur totale", "Part artistes", "Part label", "Ajouté le (auto)", "Featurings", "% featurings (auto)"];
+const T = { id: 0, titre: 1, artiste: 2, date: 3, youtube: 4, enLigne: 5, achats: 6, prix: 7, pct: 8, valeur: 9, partArt: 10, partLab: 11, ajoute: 12, feats: 13, pctFeats: 14 };
+const MAX_FEATURINGS = 8;
 const ONGLET_REGLAGES = "Réglages";
 
 function installerCompta(ss) {
@@ -326,18 +327,44 @@ function installerCompta(ss) {
   t.getRange(2, T.artiste + 1, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInRange(a.getRange("A2:A300"), true).setAllowInvalid(true).build());
   t.getRange(2, T.pct + 1, 1000, 1).setNumberFormat("0%");
   t.getRange(2, T.valeur + 1, 1000, 3).setNumberFormat("#,##0").setFontColor("#555555");
-  t.setColumnWidths(1, 13, 130);
+  t.getRange(2, T.pctFeats + 1, 1000, 1).setNumberFormat("0%").setFontColor("#555555");
+  t.setColumnWidths(1, COLONNES_TITRES.length, 130);
+  // Met à jour les formules de toutes les lignes (elles comptent aussi les featurings)
+  if (t.getLastRow() > 1) {
+    const n = t.getLastRow() - 1;
+    t.getRange(2, T.valeur + 1, n, 3).setFormulas(Array.from({ length: n }, (_, i) => formulesTitre(i + 2)));
+  }
 }
 
 function ajouterLigneTitre(f, d) {
-  f.appendRow([Utilities.getUuid().slice(0, 8), d.titre, d.artiste, d.date ? "'" + d.date : "", d.youtube, d.enLigne ? "Oui" : "Non", d.achats, d.prix, d.pct, "", "", "", new Date()]);
+  const feats = ecrireFeats(d.feats);
+  f.appendRow([Utilities.getUuid().slice(0, 8), d.titre, d.artiste, d.date ? "'" + d.date : "", d.youtube, d.enLigne ? "Oui" : "Non", d.achats, d.prix, d.pct, "", "", "", new Date(), feats.texte, feats.total]);
   const r = f.getLastRow();
-  // Formules visibles dans le Sheets (le site refait le calcul de son côté)
-  f.getRange(r, T.valeur + 1, 1, 3).setFormulas([[
+  f.getRange(r, T.valeur + 1, 1, 3).setFormulas([formulesTitre(r)]);
+}
+
+// Formules visibles dans le Sheets (le site refait le calcul de son côté).
+// Part artistes = valeur × (% de l'artiste principal + total des % des featurings).
+function formulesTitre(r) {
+  return [
     `=IF(G${r}="","",G${r}*H${r})`,
-    `=IF(OR(J${r}="",C${r}=""),"",J${r}*IF(I${r}="",IFERROR(VLOOKUP(C${r},Artistes!A:C,3,FALSE),0),I${r}))`,
+    `=IF(OR(J${r}="",C${r}=""),"",J${r}*(IF(I${r}="",IFERROR(VLOOKUP(C${r},Artistes!A:C,3,FALSE),0),I${r})+N(O${r})))`,
     `=IF(OR(J${r}="",K${r}=""),"",J${r}-K${r})`
-  ]]);
+  ];
+}
+
+// Featurings : « id=pourcentage » séparés par « ; » (ex. « nova-lea=0.2; kilo=0.1 »)
+function lireFeats(v) {
+  return String(v || "").split(";").map((x) => {
+    const i = x.indexOf("=");
+    const id = (i >= 0 ? x.slice(0, i) : x).trim();
+    const pct = i >= 0 ? pctLu(x.slice(i + 1).trim()) : null;
+    return { id, pct: pct === null ? 0 : pct };
+  }).filter((x) => x.id);
+}
+function ecrireFeats(liste) {
+  const l = (Array.isArray(liste) ? liste : []).filter((x) => x && x.id);
+  return { texte: l.map((x) => x.id + "=" + (Math.round(x.pct * 10000) / 10000)).join("; "), total: l.length ? l.reduce((t, x) => t + x.pct, 0) : "" };
 }
 
 function lireReglages() {
@@ -397,6 +424,13 @@ function lireTitres(f) {
     const pctLigne = pctLu(v[T.pct]);
     const pct = art ? (pctLigne === null ? art.pct : pctLigne) : null;
     const valeur = achats * prix;
+    // Participants : l'artiste principal puis les featurings, chacun avec son % et sa part
+    const feats = art ? lireFeats(v[T.feats]).filter((x) => x.id !== art.id) : [];
+    const participants = art ? [{ id: art.id, nom: art.nom, pct, part: valeur * pct, principal: true }].concat(feats.map((x) => {
+      const a = artistes.find((y) => y.id === x.id);
+      return { id: x.id, nom: a ? a.nom : x.id, pct: x.pct, part: valeur * x.pct, principal: false };
+    })) : [];
+    const pctTotal = participants.reduce((t, x) => t + x.pct, 0);
     return {
       ligne: i + 2,
       id: String(v[T.id] || "").trim(),
@@ -406,9 +440,9 @@ function lireTitres(f) {
       date: dateLue(v[T.date]),
       youtube: String(v[T.youtube] || "").trim(),
       enLigne: String(v[T.enLigne]).trim().toLowerCase() === "oui",
-      achats, prix, pct, valeur,
-      partArtiste: art ? valeur * pct : null,
-      partLabel: art ? valeur - valeur * pct : null
+      achats, prix, pct, valeur, participants, pctTotal: art ? pctTotal : null,
+      partArtiste: art ? valeur * pctTotal : null,
+      partLabel: art ? valeur - valeur * pctTotal : null
     };
   }).filter((t) => t.titre);
 }
@@ -416,7 +450,8 @@ function lireTitres(f) {
 // Public : uniquement ce que le site affiche (aucun chiffre)
 function public_titres() {
   const titres = lireTitres(feuilleTitres()).filter((t) => t.enLigne && t.youtube && t.artiste);
-  return { ok: true, titres: titres.map((t) => ({ id: t.id, titre: t.titre, artiste: t.artiste, date: t.date, youtube: t.youtube })) };
+  return { ok: true, titres: titres.map((t) => ({ id: t.id, titre: t.titre, artiste: t.artiste, date: t.date, youtube: t.youtube,
+    feats: t.participants.filter((x) => !x.principal).map((x) => ({ id: x.id, nom: x.nom })), artisteNom: t.artisteNom })) };
 }
 
 function artistes_liste(req) {
@@ -443,28 +478,59 @@ function titre_enregistrer(req) {
   if (youtube && !/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(youtube)) throw new Error("Le lien doit être un lien YouTube.");
   const patron = m.role === "Patron";
   const nombre = (v, nom) => { const n = Number(v); if (v === "" || v === null || v === undefined) return ""; if (isNaN(n) || n < 0) throw new Error(nom + " invalide."); return n; };
+  const pourcent = (v, nom) => { const n = nombre(v, nom); if (n !== "" && n > 1) throw new Error(nom + " invalide (100 % maximum)."); return n; };
+  // Featurings demandés : artistes connus, sans doublon, différents de l'artiste principal
+  const demandes = Array.isArray(d.feats) ? d.feats : [];
+  if (demandes.length && !artiste) throw new Error("Choisis d'abord l'artiste principal avant d'ajouter des featurings.");
+  if (demandes.length > MAX_FEATURINGS) throw new Error("Trop de featurings (" + MAX_FEATURINGS + " maximum).");
+  const vus = {};
+  demandes.forEach((x) => {
+    const id = String((x && x.artiste) || "").trim();
+    if (!id) throw new Error("Un featuring n'a pas d'artiste : choisis-le ou retire la ligne.");
+    if (!artistes.some((a) => a.id === id)) throw new Error("Artiste inconnu dans les featurings : vérifie l'onglet Artistes.");
+    if (id === artiste) throw new Error("L'artiste principal ne peut pas être aussi en featuring.");
+    if (vus[id]) throw new Error("Un même artiste est en double dans les featurings.");
+    vus[id] = true;
+  });
   return avecVerrou(() => {
     const f = feuilleTitres();
     const reg = lireReglages();
     const pctArtiste = (id) => { const a = artistes.find((x) => x.id === id); return a ? a.pct : ""; };
-    if (!d.id) {
+    const t = d.id ? lireTitres(f).find((x) => x.id === String(d.id)) : null;
+    if (d.id && !t) throw new Error("Titre introuvable (la liste a peut-être changé : recharge la page).");
+    // % de chaque featuring : fixé par un patron ; pour le staff, on garde le % déjà enregistré (0 % si nouveau)
+    const anciens = t ? lireFeats(f.getRange(t.ligne, T.feats + 1).getValue()) : [];
+    const feats = demandes.map((x) => {
+      const id = String(x.artiste).trim();
+      const ancien = anciens.find((y) => y.id === id);
+      return { id, pct: patron ? (pourcent(x.pct, "Pourcentage du featuring") || 0) : (ancien ? ancien.pct : 0) };
+    });
+    // % de l'artiste principal
+    let pctPrincipal;
+    if (!artiste) pctPrincipal = "";
+    else if (patron) pctPrincipal = (d.pct === "" || d.pct == null) ? pctArtiste(artiste) : pourcent(d.pct, "Pourcentage");
+    else pctPrincipal = t && artiste === t.artiste ? t.pct : pctArtiste(artiste);
+    const total = (Number(pctPrincipal) || 0) + feats.reduce((s, x) => s + x.pct, 0);
+    if (total > 1.00001) throw new Error("Le total des pourcentages des artistes dépasse 100 % (" + Math.round(total * 1000) / 10 + " %).");
+    const fe = ecrireFeats(feats);
+    if (!t) {
       ajouterLigneTitre(f, {
         titre, artiste, date, youtube, enLigne: !!d.enLigne,
         achats: patron ? nombre(d.achats, "Nombre d'achats") || 0 : 0,
         prix: patron && d.prix !== "" && d.prix !== undefined ? nombre(d.prix, "Valeur d'un achat") : reg.prix,
-        pct: artiste ? (patron && d.pct !== "" && d.pct !== undefined ? Math.min(1, nombre(d.pct, "Pourcentage")) : pctArtiste(artiste)) : ""
+        pct: pctPrincipal, feats
       });
       return { ok: true };
     }
-    const t = lireTitres(f).find((x) => x.id === String(d.id));
-    if (!t) throw new Error("Titre introuvable (la liste a peut-être changé : recharge la page).");
     const r = t.ligne;
     f.getRange(r, T.titre + 1, 1, 5).setValues([[titre, artiste, date ? "'" + date : "", youtube, d.enLigne ? "Oui" : "Non"]]);
     if (patron) {
-      f.getRange(r, T.achats + 1, 1, 3).setValues([[nombre(d.achats, "Nombre d'achats") || 0, (d.prix === "" || d.prix == null) ? reg.prix : nombre(d.prix, "Valeur d'un achat"), artiste ? ((d.pct === "" || d.pct == null) ? pctArtiste(artiste) : Math.min(1, nombre(d.pct, "Pourcentage"))) : ""]]);
-    } else if (artiste !== t.artiste) {
-      f.getRange(r, T.pct + 1).setValue(artiste ? pctArtiste(artiste) : "");
+      f.getRange(r, T.achats + 1, 1, 3).setValues([[nombre(d.achats, "Nombre d'achats") || 0, (d.prix === "" || d.prix == null) ? reg.prix : nombre(d.prix, "Valeur d'un achat"), pctPrincipal]]);
+    } else {
+      f.getRange(r, T.pct + 1).setValue(pctPrincipal);
     }
+    f.getRange(r, T.feats + 1, 1, 2).setValues([[fe.texte, fe.total]]);
+    f.getRange(r, T.valeur + 1, 1, 3).setFormulas([formulesTitre(r)]);
     return { ok: true };
   });
 }
@@ -486,10 +552,13 @@ function tableau(req) {
   let titres = lireTitres(feuilleTitres());
   if (m.role === "Artiste") {
     if (!m.artiste) return { ok: true, vue: "artiste", relie: false, titres: [], reglages: lireReglages() };
-    titres = titres.filter((t) => t.artiste === m.artiste);
+    titres = titres.filter((t) => t.participants.some((x) => x.id === m.artiste));
     const a = lireArtistes().find((x) => x.id === m.artiste);
     return { ok: true, vue: "artiste", relie: true, artiste: a ? { id: a.id, nom: a.nom, pct: a.pct } : { id: m.artiste, nom: m.artiste, pct: 0 },
-      titres: titres.map((t) => ({ titre: t.titre, date: t.date, achats: t.achats, valeur: t.valeur, pct: t.pct, partArtiste: t.partArtiste, partLabel: t.partLabel, enLigne: t.enLigne })),
+      // Pour un artiste : SON % et SA part sur chaque titre (principal ou featuring), sans le détail des autres
+      titres: titres.map((t) => { const moi = t.participants.find((x) => x.id === m.artiste);
+        return { titre: t.titre, date: t.date, achats: t.achats, valeur: t.valeur, pct: moi.pct, partArtiste: moi.part, partLabel: t.partLabel, enLigne: t.enLigne,
+          role: moi.principal ? "Principal" : "Featuring", credits: t.participants.map((x) => x.nom) }; }),
       reglages: lireReglages() };
   }
   return { ok: true, vue: "label", titres: titres.map(sansLigne), artistes: lireArtistes().map(sansLigne), reglages: lireReglages() };
@@ -773,7 +842,7 @@ function artiste_supprimer(req) {
     const f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_ARTISTES);
     const a = lireArtistes().find((x) => x.id === String(req.id));
     if (!a) throw new Error("Artiste introuvable.");
-    const titres = lireTitres(feuilleTitres()).filter((t) => t.artiste === a.id).length;
+    const titres = lireTitres(feuilleTitres()).filter((t) => t.participants.some((x) => x.id === a.id) || t.artiste === a.id).length;
     if (titres && !req.confirme) return { ok: false, erreur: "TITRES_LIES", titres };
     photos = [a.photo, a.banniere];
     f.deleteRow(a.ligne);
