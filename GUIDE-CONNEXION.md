@@ -99,6 +99,18 @@ Si les étapes 1 à 9 sont déjà faites :
 - **Artistes** (back-office) : « + Nouvel artiste » et « Modifier la fiche ». Patron : tout, dont le % et la suppression. Staff : créer et modifier. Artiste : style, vrai nom, bio et réseaux de sa fiche.
 - La liste du site vient de l'onglet Artistes du Sheets. Une case vide garde le texte de `contenu.js`. « Visible sur le site : Non » cache l'artiste.
 
+## Mise à jour : featurings
+1. Pousse les nouveaux fichiers du site sur GitHub (déjà fait si Claude l'a poussé pour toi).
+2. Colle le nouveau `google/Code.gs` dans Apps Script (remets tes 2 valeurs Discord), Ctrl+S.
+3. Relance **installer** : il ajoute les colonnes « Featurings » et « % featurings (auto) » à l'onglet Titres et met à jour les formules.
+4. Publie une nouvelle version (voir « Au quotidien »).
+
+- **Titres & sons** → un titre a un **artiste principal** et autant de **featurings** que tu veux (8 maximum), chacun avec **son %** sur le titre.
+- Le total des % des artistes ne peut pas dépasser 100 % ; le reste revient au label.
+- Patron : fixe tous les %. Staff : ajoute ou retire des featurings, mais leur % reste à 0 % jusqu'à ce qu'un patron le fixe.
+- Tableau de bord : chaque artiste voit sa part, qu'il soit principal ou en featuring. Sur le site, le son apparaît sur la page de chaque artiste du morceau (« Jaze feat. Nova Léa »).
+- Dans le Sheets, la colonne « Featurings » s'écrit `id=pourcentage` séparés par `;` (ex. `nova-lea=0.2; kilo=0.1`).
+
 ## Dépannage
 | Ce que tu vois | Solution |
 |---|---|
