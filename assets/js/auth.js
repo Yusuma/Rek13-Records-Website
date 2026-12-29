@@ -337,12 +337,15 @@
     try {
       const [l, a] = await Promise.all([api("titres_liste"), api("artistes_liste")]);
       TS.titres = l.titres; TS.artistes = a.artistes; TS.reglages = l.reglages; DEVISE = l.reglages.devise || "";
+      // Le script Google à jour renvoie les participants (artiste principal + featurings) de chaque titre
+      TS.scriptAJour = !TS.titres.length || TS.titres.every((t) => Array.isArray(t.participants));
     } catch (e) { return echec(zone, "Titres & sons", e); }
     const patron = S.profil.role === "Patron";
     zone.innerHTML = `<div class="titre-ligne"><div><h1 class="admin-titre">Titres & sons</h1>
         <p class="sous-titre">Un titre « en ligne » avec un lien YouTube apparaît sur la page de l'artiste.${patron ? "" : " Les chiffres sont gérés par les patrons."}</p></div>
         <button class="btn" id="nouveau">+ Nouveau titre</button></div>
       <div class="outils"><input id="cherche" type="search" placeholder="Chercher un titre" value="${esc(TS.filtre)}"><select id="filtreArt"><option value="">Tous les artistes</option><option value="__aucun">Sans artiste</option>${TS.artistes.map((a) => `<option value="${esc(a.id)}">${esc(a.nom)}</option>`).join("")}</select></div>
+      ${TS.scriptAJour ? "" : `<p class="alerte" style="max-width:none;margin:0 0 16px">Le script Google publié n'est pas à jour : les <b>featurings ne sont pas enregistrés</b> et les parts ne comptent que l'artiste principal. Colle le nouveau <code>Code.gs</code> dans Apps Script, relance <b>installer</b>, puis <b>Déployer → Gérer les déploiements → ✏️ → Nouvelle version</b>. Ensuite, rouvre chaque titre concerné et ajoute ses featurings.</p>`}
       <div id="formZone"></div><div id="liste"></div>`;
     $("#filtreArt").value = TS.artiste;
     $("#nouveau").onclick = () => formTitre(null);
@@ -352,13 +355,14 @@
   }
   function listeTitres() {
     const q = TS.filtre.trim().toLowerCase();
-    const l = TS.titres.filter((t) => (!q || t.titre.toLowerCase().includes(q)) && (!TS.artiste || (TS.artiste === "__aucun" ? !t.artisteNom : t.artiste === TS.artiste)))
+    const l = TS.titres.filter((t) => (!q || t.titre.toLowerCase().includes(q)) && (!TS.artiste || (TS.artiste === "__aucun" ? !t.artisteNom : t.artiste === TS.artiste || (t.participants || []).some((p) => p.id === TS.artiste))))
       .sort((a, b) => String(b.date).localeCompare(String(a.date)) || a.titre.localeCompare(b.titre, "fr"));
     if (!TS.titres.length) { $("#liste").innerHTML = `<div class="vide">Aucun titre pour l'instant : ajoute le premier avec « Nouveau titre ».</div>`; return; }
     $("#liste").innerHTML = `<div class="scroll"><table class="tab stack"><thead><tr><th>Titre</th><th>Artiste</th><th>Sortie</th><th>Site</th><th class="n">Achats</th><th class="n">Valeur</th><th class="n">Part artistes</th><th class="n">Part label</th><th></th></tr></thead><tbody>
-      ${l.map((t) => `<tr><td><b>${esc(t.titre)}</b></td><td>${t.artisteNom ? esc(credits((t.participants || []).map((p) => p.nom)) || t.artisteNom) : '<span class="badge attente-b">À attribuer</span>'}</td><td>${dateCourte(t.date)}</td>
+      ${l.map((t) => `<tr><td><b>${esc(t.titre)}</b></td><td>${t.artisteNom ? esc(credits((t.participants || []).map((p) => p.nom)) || t.artisteNom) : '<span class="badge attente-b">À attribuer</span>'}${(t.participants || []).length > 1 ? `<span class="detail-parts">${t.participants.map((p) => `<span>${esc(p.nom)} : ${pct(p.pct)} → <b>${argent(p.part)}</b></span>`).join("")}</span>` : ""}</td><td>${dateCourte(t.date)}</td>
         <td>${t.enLigne && idYt(t.youtube) && t.artisteNom ? '<span class="badge ok-b">En ligne</span>' : t.enLigne ? '<span class="badge attente-b" title="Il manque le lien YouTube ou l\'artiste">Incomplet</span>' : '<span class="badge">Masqué</span>'}</td>
-        <td class="n">${nf.format(t.achats)}</td><td class="n">${argent(t.valeur)}</td><td class="n">${argent(t.partArtiste)}</td><td class="n">${argent(t.partLabel)}</td>
+        <td class="n">${nf.format(t.achats)}</td><td class="n">${argent(t.valeur)}</td>
+        <td class="n">${argent(t.partArtiste)}</td><td class="n">${argent(t.partLabel)}</td>
         <td class="n"><button class="btn-lien" data-id="${esc(t.id)}">Modifier</button></td></tr>`).join("") || `<tr><td colspan="9">Aucun titre ne correspond.</td></tr>`}
       </tbody></table></div>`;
     document.querySelectorAll("#liste [data-id]").forEach((b) => (b.onclick = () => formTitre(TS.titres.find((t) => t.id === b.dataset.id))));
@@ -388,7 +392,7 @@
           <label>% sur le titre<input id="tPct" type="number" min="0" max="100" step="0.1" value="${enPct(p0)}" ${patron ? "" : "disabled"}></label><span class="part-calc" id="partPrincipal"></span></div>
         <div id="feats"></div>
       </div>
-      <button type="button" class="btn contour" id="ajFeat">+ Ajouter un featuring</button>
+      <button type="button" class="btn contour" id="ajFeat">+ Ajouter un featuring</button>${TS.scriptAJour ? "" : `<p class="ko-t" style="margin:0">Mets d'abord à jour le script Google : sinon les featurings seraient perdus à l'enregistrement.</p>`}
       <h4>Compta${patron ? "" : " <small>(réservé aux patrons)</small>"}</h4>
       <div class="grille-form">
         <label>Nombre d'achats<input id="tAch" type="number" min="0" step="1" value="${esc(t.achats)}" ${patron ? "" : "disabled"}></label>
@@ -418,7 +422,7 @@
         : `Valeur <b>${argent(v)}</b> → ${lignes.map(([n, x]) => `${esc(n)} <b>${argent(x)}</b>`).join(" · ")} · label <b>${argent(v - v * total)}</b> <span class="total-pct ${total > 1.00001 ? "ko-t" : ""}">(artistes : ${enPct(total)} %, label : ${enPct(1 - total)} %)</span>`
           + (total > 1.00001 ? `<br><span class="ko-t">Le total des % des artistes dépasse 100 %.</span>` : "")
           + (doublon ? `<br><span class="ko-t">Un même artiste apparaît deux fois.</span>` : "");
-      $("#ajFeat").disabled = !principal;
+      $("#ajFeat").disabled = !principal || !TS.scriptAJour;
       const id = idYt($("#tYt").value);
       $("#ytEtat").textContent = $("#tYt").value ? (id ? "Lien YouTube reconnu ✓" : "Ce lien n'est pas reconnu comme une vidéo YouTube") : "";
       $("#ytEtat").className = id ? "ok-t" : "ko-t";

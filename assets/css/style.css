@@ -374,3 +374,8 @@ span.avatar.vide-av,span.vide-av{display:inline-grid!important;place-items:cente
 .credits{display:block;color:var(--gris);font-size:13px;font-weight:400;margin-top:2px}
 .son .feat{color:var(--gris);font-size:14px;margin-top:2px}
 @media (max-width:600px){.participant,.participant.principal{grid-template-columns:1fr 1fr}.part-calc{min-height:0}}
+.detail-parts{display:grid;gap:2px;margin-top:6px;font-size:12.5px;color:var(--gris);font-weight:400}
+.detail-parts span{white-space:normal}
+#liste td:nth-child(2){min-width:170px}
+.detail-parts b{color:var(--blanc);font-weight:600}
+@media (max-width:600px){.detail-parts{white-space:normal}}
